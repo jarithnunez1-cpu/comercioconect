@@ -1,0 +1,6 @@
+{
+  "name": "FeriaConfianza",
+  "description": "Plataforma de comercio social en vivo con pagos en custodia (escrow) sobre Solana Devnet para emprendedores y compradores.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

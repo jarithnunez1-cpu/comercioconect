@@ -1,0 +1,20 @@
+[package]
+name = "comercio_conect_escrow"
+version = "0.1.0"
+description = "Escrow inteligente en Solana Devnet para Comercio Conect LATAM"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "comercio_conect_escrow"
+
+[features]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+cpi = []
+default = []
+idl-build = ["anchor-lang/idl-build"]
+
+[dependencies]
+anchor-lang = "0.30.1"
