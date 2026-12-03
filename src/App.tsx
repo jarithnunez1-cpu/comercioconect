@@ -1,24 +1,33 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Bell,
   Compass,
   Globe2,
-  LogOut,
+  Home,
   MessageCircle,
   PackageCheck,
   Plus,
+  Search,
   ShoppingBag,
+  ShoppingCart,
   User,
   Wallet,
 } from 'lucide-react';
 import type {
+  AppNotification,
   AppTab,
+  AuditLogEntry,
+  CartItem,
   DirectChatThread,
   EscrowOrder,
   EscrowServerConfig,
   FeedMode,
   LiveChatMessage,
   LiveSessionConfig,
+  ModerationReport,
+  PlatformSettings,
   Product,
+  ProductReview,
   ReelComment,
   Seller,
   UserAccount,
@@ -43,19 +52,24 @@ import { LATAM_CURRENCIES, type LatamCountryCode } from './lib/latamCurrency';
 import { BrandMark } from './components/BrandMark';
 import { AuthWelcomeModal } from './components/AuthWelcomeModal';
 import { FeedView } from './components/FeedView';
-import { LiveShoppingView } from './components/LiveShoppingView';
 import { ExploreView } from './components/ExploreView';
+import { ShoppingView } from './components/ShoppingView';
+import { LiveShoppingView } from './components/LiveShoppingView';
 import { ChatsView } from './components/ChatsView';
 import { OrdersEscrowView } from './components/OrdersEscrowView';
 import { WalletView } from './components/WalletView';
+import { ProfileWorkspaceView } from './components/ProfileWorkspaceView';
 import { WalletModal } from './components/WalletModal';
 import { SellActionModal } from './components/SellActionModal';
 import { SellerProfileModal } from './components/SellerProfileModal';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { CheckoutEscrowModal } from './components/CheckoutEscrowModal';
+import { CartDrawerModal } from './components/CartDrawerModal';
+import { NotificationsDrawer } from './components/NotificationsDrawer';
 
 const USER_STORAGE_KEY = 'conect_comerce_user_v1';
 const COUNTRY_STORAGE_KEY = 'conect_comerce_country_v1';
+const CART_STORAGE_KEY = 'conect_comerce_cart_v1';
 
 interface BootstrapPayload {
   users: UserAccount[];
@@ -64,6 +78,12 @@ interface BootstrapPayload {
   reels: VideoReel[];
   followedSellers: Record<string, boolean>;
   likedReels: Record<string, boolean>;
+  savedProducts?: Record<string, boolean>;
+  reviews?: ProductReview[];
+  notifications?: AppNotification[];
+  reports?: ModerationReport[];
+  auditLogs?: AuditLogEntry[];
+  platformSettings?: PlatformSettings;
   liveSession: LiveSessionConfig;
   liveMessages: LiveChatMessage[];
   chatThreads: DirectChatThread[];
@@ -97,11 +117,49 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('feed');
   const [feedMode, setFeedMode] = useState<FeedMode>('para-ti');
   const [role, setRole] = useState<UserRole>(userAccount?.role || 'buyer');
+  const [profileInitialWorkspace, setProfileInitialWorkspace] = useState<UserRole | undefined>(
+    undefined,
+  );
+  const [shoppingSearch, setShoppingSearch] = useState('');
+
   const [sellModalOpen, setSellModalOpen] = useState(false);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const [sellers, setSellers] = useState<Seller[]>(DEMO_SELLERS);
   const [products, setProducts] = useState<Product[]>(DEMO_PRODUCTS);
   const [reels, setReels] = useState<VideoReel[]>(DEMO_REELS);
+  const [reviews, setReviews] = useState<ProductReview[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [reports, setReports] = useState<ModerationReport[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [platformSettings, setPlatformSettings] = useState<PlatformSettings>({
+    escrowFeePercent: 2.5,
+    confirmationWindowHours: 72,
+    requireDeliveryEvidence: true,
+  });
+
+  const [cartItems, setCartItems] = useState<CartItem[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const saved = window.localStorage.getItem(CART_STORAGE_KEY);
+      return saved ? (JSON.parse(saved) as CartItem[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cartItems));
+  }, [cartItems]);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    window.setTimeout(() => setToastMessage(null), 2600);
+  };
+
   const [chatThreads, setChatThreads] = useState<DirectChatThread[]>(
     INITIAL_CHAT_THREADS,
   );
@@ -117,6 +175,7 @@ export default function App() {
 
   const [followedSellers, setFollowedSellers] = useState<Record<string, boolean>>({});
   const [likedReels, setLikedReels] = useState<Record<string, boolean>>({});
+  const [savedProducts, setSavedProducts] = useState<Record<string, boolean>>({});
   const [commentsByReel, setCommentsByReel] = useState<Record<string, ReelComment[]>>(() => {
     const initial: Record<string, ReelComment[]> = {};
     for (const r of DEMO_REELS) {
@@ -131,6 +190,8 @@ export default function App() {
   const [checkoutTarget, setCheckoutTarget] = useState<{
     product: Product;
     variant: string;
+    quantity?: number;
+    cartItemId?: string;
   } | null>(null);
 
   const [escrowConfig, setEscrowConfig] = useState<EscrowServerConfig | null>(null);
@@ -149,8 +210,9 @@ export default function App() {
   const currentUserId = userAccount?.id || 'user-demo-sofia';
 
   const personalizedReels = useMemo(() => {
-    if (!userAccount?.interests?.length) return reels;
-    return [...reels].sort((a, b) => {
+    const visibleReels = reels.filter((r) => !r.isHidden);
+    if (!userAccount?.interests?.length) return visibleReels;
+    return [...visibleReels].sort((a, b) => {
       const prodA = products.find((p) => p.id === a.productId);
       const prodB = products.find((p) => p.id === b.productId);
       const matchA = prodA && userAccount.interests.includes(prodA.category) ? 1 : 0;
@@ -177,6 +239,12 @@ export default function App() {
       }
       setFollowedSellers(data.followedSellers || {});
       setLikedReels(data.likedReels || {});
+      setSavedProducts(data.savedProducts || {});
+      if (data.reviews) setReviews(data.reviews);
+      if (data.notifications) setNotifications(data.notifications);
+      if (data.reports) setReports(data.reports);
+      if (data.auditLogs) setAuditLogs(data.auditLogs);
+      if (data.platformSettings) setPlatformSettings(data.platformSettings);
       if (data.liveSession) setLiveSession(data.liveSession);
       if (data.liveMessages) setLiveMessages(data.liveMessages);
       if (data.chatThreads) setChatThreads(data.chatThreads);
@@ -274,12 +342,16 @@ export default function App() {
           user: UserAccount;
           followedSellers: Record<string, boolean>;
           likedReels: Record<string, boolean>;
+          savedProducts?: Record<string, boolean>;
+          notifications?: AppNotification[];
           chatThreads: DirectChatThread[];
         };
         setUserAccount(json.user);
         setRole(json.user.role);
         setFollowedSellers(json.followedSellers || {});
         setLikedReels(json.likedReels || {});
+        if (json.savedProducts) setSavedProducts(json.savedProducts);
+        if (json.notifications) setNotifications(json.notifications);
         setChatThreads(json.chatThreads || INITIAL_CHAT_THREADS);
         window.localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(json.user));
         setAuthModalOpen(false);
@@ -459,6 +531,76 @@ export default function App() {
     }
   };
 
+  const handleToggleSaveProduct = async (productId: string) => {
+    const optimistic = !savedProducts[productId];
+    setSavedProducts((prev) => ({ ...prev, [productId]: optimistic }));
+    showToast(optimistic ? 'Producto guardado en tu perfil' : 'Eliminado de guardados');
+    try {
+      const res = await fetch(`/api/products/${productId}/save`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: currentUserId }),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          savedProducts: Record<string, boolean>;
+        };
+        setSavedProducts(json.savedProducts);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleAddToCart = (product: Product, variant: string) => {
+    if (product.stock <= 0) {
+      showToast('Este producto no tiene stock disponible');
+      return;
+    }
+    const chosenVariant = variant || product.variants[0] || 'Estándar';
+    setCartItems((prev) => {
+      const existing = prev.find(
+        (item) => item.productId === product.id && item.variant === chosenVariant,
+      );
+      if (existing) {
+        return prev.map((item) =>
+          item.id === existing.id
+            ? { ...item, quantity: Math.min(product.stock, item.quantity + 1) }
+            : item,
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: `cart-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          productId: product.id,
+          sellerId: product.sellerId,
+          variant: chosenVariant,
+          quantity: 1,
+        },
+      ];
+    });
+    showToast(`Agregado al carrito: ${product.title}`);
+  };
+
+  const handleUpdateCartQty = (itemId: string, delta: number) => {
+    setCartItems((prev) =>
+      prev
+        .map((item) => {
+          if (item.id !== itemId) return item;
+          const prod = products.find((p) => p.id === item.productId);
+          const maxStock = prod?.stock ?? 99;
+          const nextQty = Math.min(maxStock, item.quantity + delta);
+          return nextQty <= 0 ? null : { ...item, quantity: nextQty };
+        })
+        .filter(Boolean) as CartItem[],
+    );
+  };
+
+  const handleRemoveCartItem = (itemId: string) => {
+    setCartItems((prev) => prev.filter((item) => item.id !== itemId));
+  };
+
   const handleAddComment = async (reelId: string, text: string) => {
     try {
       const res = await fetch(`/api/reels/${reelId}/comment`, {
@@ -492,14 +634,14 @@ export default function App() {
     }));
   };
 
-  const handleStartChat = async (sellerId: string) => {
+  const handleStartChat = async (sellerId: string, contextLabel?: string) => {
     setSelectedSeller(null);
     setSelectedProduct(null);
     try {
       const res = await fetch('/api/chats/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: currentUserId, sellerId }),
+        body: JSON.stringify({ userId: currentUserId, sellerId, contextLabel }),
       });
       if (res.ok) {
         const json = (await res.json()) as {
@@ -554,8 +696,154 @@ export default function App() {
       setProducts((prev) => [json.product, ...prev]);
       setReels((prev) => [json.reel, ...prev]);
       setCommentsByReel((prev) => ({ ...prev, [json.reel.id]: [] }));
-      setActiveTab('feed');
-      setFeedMode(input.videoUrl ? 'para-ti' : 'catalogo');
+      if (input.videoUrl) {
+        setActiveTab('feed');
+        setFeedMode('para-ti');
+      } else {
+        setActiveTab('shopping');
+      }
+    }
+  };
+
+  const handleUpdateProduct = async (
+    productId: string,
+    patch: { priceBs?: number; stock?: number; isActive?: boolean },
+  ) => {
+    const res = await fetch(`/api/products/${productId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...patch, actor: userAccount?.name || 'Vendedor' }),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { product: Product; auditLogs: AuditLogEntry[] };
+      setProducts((prev) =>
+        prev.map((p) => (p.id === json.product.id ? json.product : p)),
+      );
+      if (json.auditLogs) setAuditLogs(json.auditLogs);
+    }
+  };
+
+  const handleReportItem = async (
+    targetType: 'product' | 'reel' | 'seller',
+    targetId: string,
+    targetTitle: string,
+    reason: string,
+  ) => {
+    const res = await fetch('/api/reports', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetType,
+        targetId,
+        targetTitle,
+        reason,
+        reporterHandle: userAccount?.handle || '@comprador',
+      }),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { reports: ModerationReport[] };
+      setReports(json.reports);
+      showToast('Reporte enviado al panel de moderación');
+    }
+  };
+
+  const handleResolveDispute = async (
+    orderId: string,
+    decision: 'release' | 'refund',
+    resolutionNote: string,
+  ) => {
+    const res = await fetch(`/api/admin/orders/${orderId}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        decision,
+        resolutionNote,
+        actor: userAccount?.name || 'Administrador',
+      }),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as {
+        order: EscrowOrder;
+        auditLogs: AuditLogEntry[];
+      };
+      handleOrderCreatedOrUpdated(json.order);
+      if (json.auditLogs) setAuditLogs(json.auditLogs);
+    }
+  };
+
+  const handleModerateReport = async (
+    reportId: string,
+    status: 'resolved' | 'dismissed',
+    hideContent?: boolean,
+  ) => {
+    const res = await fetch(`/api/admin/reports/${reportId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status,
+        hideContent,
+        actor: userAccount?.name || 'Administrador',
+      }),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as {
+        reports: ModerationReport[];
+        products: Product[];
+        reels: VideoReel[];
+        auditLogs: AuditLogEntry[];
+      };
+      setReports(json.reports);
+      setProducts(json.products);
+      setReels(json.reels);
+      setAuditLogs(json.auditLogs);
+    }
+  };
+
+  const handleToggleSuspendSeller = async (sellerId: string) => {
+    const res = await fetch(`/api/admin/sellers/${sellerId}/toggle-suspend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actor: userAccount?.name || 'Administrador' }),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as {
+        sellers: Seller[];
+        auditLogs: AuditLogEntry[];
+      };
+      setSellers(json.sellers);
+      setAuditLogs(json.auditLogs);
+    }
+  };
+
+  const handleSavePlatformSettings = async (settings: PlatformSettings) => {
+    const res = await fetch('/api/admin/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...settings,
+        actor: userAccount?.name || 'Administrador',
+      }),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as {
+        platformSettings: PlatformSettings;
+        auditLogs: AuditLogEntry[];
+      };
+      setPlatformSettings(json.platformSettings);
+      setAuditLogs(json.auditLogs);
+    }
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    try {
+      await fetch('/api/notifications/read-all', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: currentUserId }),
+      });
+    } catch {
+      // ignore
     }
   };
 
@@ -609,21 +897,29 @@ export default function App() {
       }
       return [updated, ...prev];
     });
-    void fetchEscrowInfo();
+    void fetchBootstrap(currentUserId);
     if (wallet.publicKey) {
       void fetchWalletBalance(wallet.publicKey);
     }
   };
 
-  const startCheckout = (product: Product, variant: string) => {
+  const startCheckout = (
+    product: Product,
+    variant: string,
+    quantity = 1,
+    cartItemId?: string,
+  ) => {
     setSelectedProduct(null);
     setSelectedSeller(null);
-    setCheckoutTarget({ product, variant });
+    setCartOpen(false);
+    setCheckoutTarget({ product, variant, quantity, cartItemId });
   };
 
   const activeOrdersCount = orders.filter(
     (o) => o.status !== 'FUNDS_RELEASED' && o.status !== 'REFUNDED',
   ).length;
+  const cartItemsCount = cartItems.reduce((sum, item) => sum + item.quantity, 0);
+  const unreadNotificationsCount = notifications.filter((n) => !n.read).length;
   const subscribedCount = Object.values(followedSellers).filter(Boolean).length;
 
   const liveSeller =
@@ -633,7 +929,7 @@ export default function App() {
 
   return (
     <div className="min-h-dvh bg-[#071014] text-[#F4F4F5] flex flex-col lg:flex-row">
-      {/* Mobile Compact Top Bar */}
+      {/* Mobile Compact Top Header (Logo, Search -> Shopping, Cart, Notifications, Profile) */}
       <header className="lg:hidden sticky top-0 z-30 h-[52px] px-3.5 bg-[#071014]/95 backdrop-blur-md border-b border-white/10 flex items-center justify-between gap-2">
         <button
           onClick={() => {
@@ -649,48 +945,56 @@ export default function App() {
         </button>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <select
-            aria-label="País y moneda LATAM"
-            value={latamCountry}
-            onChange={(e) => handleChangeLatamCountry(e.target.value as LatamCountryCode)}
-            className="min-h-[34px] px-2 py-1 rounded-lg bg-[#0D1B22] border border-white/15 text-[11px] font-semibold text-white focus:outline-none"
+          <button
+            onClick={() => setActiveTab('shopping')}
+            className="min-h-[34px] min-w-[34px] rounded-lg bg-[#0D1B22] border border-white/10 text-zinc-300 hover:text-white flex items-center justify-center"
+            aria-label="Buscar en Shopping"
           >
-            {LATAM_CURRENCIES.map((c) => (
-              <option key={c.code} value={c.code}>
-                {c.code} · {c.symbol}
-              </option>
-            ))}
-          </select>
+            <Search className="w-4 h-4" />
+          </button>
 
           <button
-            onClick={() => setWalletModalOpen(true)}
-            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#0D1B22] border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap"
+            onClick={() => setCartOpen(true)}
+            className="relative min-h-[34px] min-w-[34px] rounded-lg bg-[#0D1B22] border border-white/10 text-zinc-300 hover:text-white flex items-center justify-center"
+            aria-label="Abrir carrito"
           >
-            <Wallet className="w-3.5 h-3.5 text-[#10B981]" />
-            {wallet.publicKey ? (
-              <span className="font-mono tabular-nums">
-                {wallet.balanceSol !== null
-                  ? `${wallet.balanceSol.toFixed(2)} SOL`
-                  : shortAddress(wallet.publicKey, 3)}
+            <ShoppingCart className="w-4 h-4" />
+            {cartItemsCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#10B981] text-[#071014] text-[10px] font-bold flex items-center justify-center tabular-nums">
+                {cartItemsCount}
               </span>
-            ) : (
-              <span>SOL</span>
             )}
           </button>
 
           <button
-            onClick={() => setAuthModalOpen(true)}
+            onClick={() => setNotificationsOpen(true)}
+            className="relative min-h-[34px] min-w-[34px] rounded-lg bg-[#0D1B22] border border-white/10 text-zinc-300 hover:text-white flex items-center justify-center"
+            aria-label="Abrir notificaciones"
+          >
+            <Bell className="w-4 h-4" />
+            {unreadNotificationsCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-[#071014] text-[10px] font-bold flex items-center justify-center tabular-nums">
+                {unreadNotificationsCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => {
+              setProfileInitialWorkspace(undefined);
+              setActiveTab('profile');
+            }}
             className="w-8 h-8 rounded-full bg-[#10B981]/20 border border-[#10B981]/50 text-[#10B981] text-xs font-bold flex items-center justify-center shrink-0"
-            aria-label="Perfil de usuario"
+            aria-label="Ir a perfil"
           >
             {userAccount?.avatarInitials || <User className="w-4 h-4" />}
           </button>
         </div>
       </header>
 
-      {/* Desktop Left Navigation Rail */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:justify-between border-r border-white/10 bg-[#071014] p-5 h-dvh sticky top-0 shrink-0">
-        <div className="space-y-6">
+      {/* Desktop Left Navigation Rail (Master Architecture Section 3: 5 main tabs + quick tools) */}
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:justify-between border-r border-white/10 bg-[#071014] p-5 h-dvh sticky top-0 shrink-0 overflow-y-auto">
+        <div className="space-y-5">
           <div className="px-1 pt-1">
             <button
               onClick={() => {
@@ -705,31 +1009,29 @@ export default function App() {
               </span>
             </button>
             <p className="text-[11px] text-zinc-400 mt-1.5 pl-0.5">
-              Social Commerce · Escrow Solana Devnet
+              Descubre. Conecta. Compra.
             </p>
           </div>
 
-          <nav className="space-y-1.5" aria-label="Navegación principal">
+          <nav className="space-y-1" aria-label="Navegación principal">
             <button
               onClick={() => {
                 setActiveTab('feed');
-                if (feedMode === 'catalogo') setFeedMode('para-ti');
+                setFeedMode('para-ti');
               }}
-              className={`w-full min-h-[44px] px-3.5 py-2 rounded-xl flex items-center justify-between text-sm font-semibold transition-colors whitespace-nowrap ${
-                activeTab === 'feed' && feedMode !== 'catalogo'
+              className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl flex items-center justify-between text-sm font-semibold transition-colors whitespace-nowrap ${
+                activeTab === 'feed'
                   ? 'bg-[#0D1B22] text-white border border-white/15'
                   : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
               }`}
             >
               <span className="flex items-center gap-3">
-                <Compass
+                <Home
                   className={`w-5 h-5 ${
-                    activeTab === 'feed' && feedMode !== 'catalogo'
-                      ? 'text-[#10B981]'
-                      : 'text-zinc-400'
+                    activeTab === 'feed' ? 'text-[#10B981]' : 'text-zinc-400'
                   }`}
                 />
-                Feed y Suscripciones
+                Inicio / Feed
               </span>
               {subscribedCount > 0 && (
                 <span className="font-mono text-xs text-[#10B981] tabular-nums">
@@ -739,12 +1041,27 @@ export default function App() {
             </button>
 
             <button
-              onClick={() => {
-                setActiveTab('feed');
-                setFeedMode('catalogo');
-              }}
-              className={`w-full min-h-[44px] px-3.5 py-2 rounded-xl flex items-center justify-between text-sm font-semibold transition-colors whitespace-nowrap ${
-                activeTab === 'feed' && feedMode === 'catalogo'
+              onClick={() => setActiveTab('explore')}
+              className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl flex items-center justify-between text-sm font-semibold transition-colors whitespace-nowrap ${
+                activeTab === 'explore'
+                  ? 'bg-[#0D1B22] text-white border border-white/15'
+                  : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
+              }`}
+            >
+              <span className="flex items-center gap-3">
+                <Compass
+                  className={`w-5 h-5 ${
+                    activeTab === 'explore' ? 'text-[#10B981]' : 'text-zinc-400'
+                  }`}
+                />
+                Explorar
+              </span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('shopping')}
+              className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl flex items-center justify-between text-sm font-semibold transition-colors whitespace-nowrap ${
+                activeTab === 'shopping'
                   ? 'bg-[#0D1B22] text-white border border-white/15'
                   : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
               }`}
@@ -752,21 +1069,19 @@ export default function App() {
               <span className="flex items-center gap-3">
                 <ShoppingBag
                   className={`w-5 h-5 ${
-                    activeTab === 'feed' && feedMode === 'catalogo'
-                      ? 'text-[#10B981]'
-                      : 'text-zinc-400'
+                    activeTab === 'shopping' ? 'text-[#10B981]' : 'text-zinc-400'
                   }`}
                 />
-                Otros Productos
+                Shopping
               </span>
               <span className="font-mono text-xs text-zinc-400 tabular-nums">
-                {products.length}
+                {products.filter((p) => p.isActive !== false).length}
               </span>
             </button>
 
             <button
               onClick={() => setActiveTab('chats')}
-              className={`w-full min-h-[44px] px-3.5 py-2 rounded-xl flex items-center justify-between text-sm font-semibold transition-colors whitespace-nowrap ${
+              className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl flex items-center justify-between text-sm font-semibold transition-colors whitespace-nowrap ${
                 activeTab === 'chats'
                   ? 'bg-[#0D1B22] text-white border border-white/15'
                   : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
@@ -778,65 +1093,115 @@ export default function App() {
                     activeTab === 'chats' ? 'text-[#10B981]' : 'text-zinc-400'
                   }`}
                 />
-                Chats
+                Mensajes
               </span>
             </button>
 
             <button
-              onClick={() => setActiveTab('orders')}
-              className={`w-full min-h-[44px] px-3.5 py-2 rounded-xl flex items-center justify-between text-sm font-semibold transition-colors whitespace-nowrap ${
-                activeTab === 'orders'
+              onClick={() => {
+                setProfileInitialWorkspace(undefined);
+                setActiveTab('profile');
+              }}
+              className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl flex items-center justify-between text-sm font-semibold transition-colors whitespace-nowrap ${
+                activeTab === 'profile'
                   ? 'bg-[#0D1B22] text-white border border-white/15'
                   : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
               }`}
             >
               <span className="flex items-center gap-3">
-                <PackageCheck
+                <User
                   className={`w-5 h-5 ${
-                    activeTab === 'orders' ? 'text-[#10B981]' : 'text-zinc-400'
+                    activeTab === 'profile' ? 'text-[#10B981]' : 'text-zinc-400'
                   }`}
                 />
-                Pedidos
+                Perfil y Paneles
               </span>
-              {activeOrdersCount > 0 && (
-                <span className="font-mono text-xs text-[#10B981] tabular-nums">
-                  {activeOrdersCount}
+            </button>
+
+            <div className="pt-2 mt-2 border-t border-white/10 space-y-1">
+              <button
+                onClick={() => setActiveTab('orders')}
+                className={`w-full min-h-[40px] px-3.5 py-1.5 rounded-xl flex items-center justify-between text-xs font-semibold transition-colors whitespace-nowrap ${
+                  activeTab === 'orders'
+                    ? 'bg-[#0D1B22] text-white border border-white/15'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <PackageCheck
+                    className={`w-4 h-4 ${
+                      activeTab === 'orders' ? 'text-[#10B981]' : 'text-zinc-400'
+                    }`}
+                  />
+                  Pedidos y Escrow
                 </span>
-              )}
-            </button>
+                {activeOrdersCount > 0 && (
+                  <span className="font-mono text-xs text-[#10B981] tabular-nums">
+                    {activeOrdersCount}
+                  </span>
+                )}
+              </button>
 
-            <button
-              onClick={() => setActiveTab('wallet')}
-              className={`w-full min-h-[44px] px-3.5 py-2 rounded-xl flex items-center justify-between text-sm font-semibold transition-colors whitespace-nowrap ${
-                activeTab === 'wallet'
-                  ? 'bg-[#0D1B22] text-white border border-white/15'
-                  : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
-              }`}
-            >
-              <span className="flex items-center gap-3">
-                <Wallet
-                  className={`w-5 h-5 ${
-                    activeTab === 'wallet' ? 'text-[#10B981]' : 'text-zinc-400'
-                  }`}
-                />
-                Wallet
-              </span>
-            </button>
+              <button
+                onClick={() => setActiveTab('wallet')}
+                className={`w-full min-h-[40px] px-3.5 py-1.5 rounded-xl flex items-center justify-between text-xs font-semibold transition-colors whitespace-nowrap ${
+                  activeTab === 'wallet'
+                    ? 'bg-[#0D1B22] text-white border border-white/15'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Wallet
+                    className={`w-4 h-4 ${
+                      activeTab === 'wallet' ? 'text-[#10B981]' : 'text-zinc-400'
+                    }`}
+                  />
+                  Wallet Devnet
+                </span>
+              </button>
+
+              <div className="grid grid-cols-2 gap-1.5 pt-1">
+                <button
+                  onClick={() => setCartOpen(true)}
+                  className="min-h-[38px] px-2.5 rounded-xl bg-[#0D1B22] border border-white/10 hover:border-white/25 text-xs font-semibold text-zinc-200 inline-flex items-center justify-center gap-1.5"
+                >
+                  <ShoppingCart className="w-3.5 h-3.5 text-[#10B981]" />
+                  <span>Carrito</span>
+                  {cartItemsCount > 0 && (
+                    <span className="font-mono text-[#10B981] tabular-nums">
+                      ({cartItemsCount})
+                    </span>
+                  )}
+                </button>
+                <button
+                  onClick={() => setNotificationsOpen(true)}
+                  className="min-h-[38px] px-2.5 rounded-xl bg-[#0D1B22] border border-white/10 hover:border-white/25 text-xs font-semibold text-zinc-200 inline-flex items-center justify-center gap-1.5"
+                >
+                  <Bell className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Avisos</span>
+                  {unreadNotificationsCount > 0 && (
+                    <span className="font-mono text-amber-300 tabular-nums">
+                      ({unreadNotificationsCount})
+                    </span>
+                  )}
+                </button>
+              </div>
+            </div>
 
             <div className="pt-2">
               <button
                 onClick={() => setSellModalOpen(true)}
-                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#071014] text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#071014] text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
               >
                 <Plus className="w-4 h-4 stroke-[2.5]" />
-                Vender
+                Publicar / Live
               </button>
             </div>
           </nav>
         </div>
 
-        {/* Bottom LATAM Currency, Wallet & Active User Account */}
-        <div className="space-y-3 pt-4 border-t border-white/10">
+        {/* Bottom LATAM Currency & Wallet */}
+        <div className="space-y-2.5 pt-4 border-t border-white/10">
           <div className="px-3 py-2 rounded-xl bg-[#0D1B22] border border-white/10 flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-300">
               <Globe2 className="w-3.5 h-3.5 text-[#10B981]" />
@@ -888,27 +1253,6 @@ export default function App() {
               </div>
             )}
           </button>
-
-          <button
-            onClick={() => setAuthModalOpen(true)}
-            className="w-full px-3 py-2.5 rounded-xl hover:bg-white/[0.04] flex items-center justify-between gap-2 text-left transition-colors"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-full bg-[#10B981]/20 border border-[#10B981]/40 flex items-center justify-center text-xs font-bold text-[#10B981] shrink-0">
-                {userAccount?.avatarInitials || <User className="w-4 h-4" />}
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-white truncate">
-                  {userAccount?.name || 'Iniciar sesión'}
-                </div>
-                <div className="text-[11px] text-zinc-400 truncate">
-                  {userAccount?.handle || '@invitado'} ·{' '}
-                  {role === 'buyer' ? 'Comprador' : 'Vendedor'}
-                </div>
-              </div>
-            </div>
-            <LogOut className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-          </button>
         </div>
       </aside>
 
@@ -926,22 +1270,8 @@ export default function App() {
             onSendLiveMessage={handleSendLiveMessage}
             onOpenSeller={(s) => setSelectedSeller(s)}
             onOpenProduct={(p) => setSelectedProduct(p)}
-            onBuyNow={startCheckout}
+            onBuyNow={(p, v) => startCheckout(p, v)}
             onCloseLive={() => setFeedMode('para-ti')}
-          />
-        )}
-
-        {activeTab === 'feed' && feedMode === 'catalogo' && (
-          <ExploreView
-            sellers={sellers}
-            products={products}
-            latamCountry={latamCountry}
-            followedSellers={followedSellers}
-            onToggleFollow={handleToggleFollow}
-            onOpenSeller={(s) => setSelectedSeller(s)}
-            onOpenProduct={(p) => setSelectedProduct(p)}
-            onBuyNow={startCheckout}
-            onBackToFeed={() => setFeedMode('para-ti')}
           />
         )}
 
@@ -956,17 +1286,61 @@ export default function App() {
               feedMode={feedMode}
               latamCountry={latamCountry}
               onChangeFeedMode={setFeedMode}
+              onOpenShopping={() => setActiveTab('shopping')}
               followedSellers={followedSellers}
               likedReels={likedReels}
+              savedProducts={savedProducts}
               commentsByReel={commentsByReel}
               onToggleFollow={handleToggleFollow}
               onToggleLike={handleToggleLike}
+              onToggleSaveProduct={handleToggleSaveProduct}
+              onAddToCart={handleAddToCart}
               onAddComment={handleAddComment}
               onOpenSeller={(s) => setSelectedSeller(s)}
               onOpenProduct={(p) => setSelectedProduct(p)}
-              onBuyNow={startCheckout}
+              onBuyNow={(p, v) => startCheckout(p, v)}
             />
           )}
+
+        {activeTab === 'explore' && (
+          <ExploreView
+            sellers={sellers}
+            products={products}
+            reels={reels.filter((r) => !r.isHidden)}
+            liveSession={liveSession}
+            latamCountry={latamCountry}
+            followedSellers={followedSellers}
+            onToggleFollow={handleToggleFollow}
+            onOpenSeller={(s) => setSelectedSeller(s)}
+            onOpenProduct={(p) => setSelectedProduct(p)}
+            onOpenLive={() => {
+              setActiveTab('feed');
+              setFeedMode('en-vivo');
+            }}
+            onOpenShopping={(cat) => {
+              setShoppingSearch(cat && cat !== 'Todos' ? cat : '');
+              setActiveTab('shopping');
+            }}
+            onAddToCart={handleAddToCart}
+            onBuyNow={(p, v) => startCheckout(p, v)}
+          />
+        )}
+
+        {activeTab === 'shopping' && (
+          <ShoppingView
+            products={products}
+            sellers={sellers}
+            reviews={reviews}
+            savedProducts={savedProducts}
+            latamCountry={latamCountry}
+            initialSearch={shoppingSearch}
+            onToggleSaveProduct={handleToggleSaveProduct}
+            onOpenProduct={(p) => setSelectedProduct(p)}
+            onOpenSeller={(s) => setSelectedSeller(s)}
+            onAddToCart={handleAddToCart}
+            onBuyNow={(p, v) => startCheckout(p, v)}
+          />
+        )}
 
         {activeTab === 'chats' && (
           <ChatsView
@@ -976,7 +1350,7 @@ export default function App() {
             activeThreadId={activeThreadId}
             onSendMessage={(id, txt) => void handleSendDirectMessage(id, txt)}
             onOpenSeller={(s) => setSelectedSeller(s)}
-            onBuyNow={startCheckout}
+            onBuyNow={(p, v) => startCheckout(p, v)}
           />
         )}
 
@@ -984,12 +1358,24 @@ export default function App() {
           <OrdersEscrowView
             orders={orders}
             role={role}
+            buyerName={userAccount?.name || 'Comprador Demo'}
+            buyerHandle={userAccount?.handle || '@comprador'}
             latamCountry={latamCountry}
             wallet={wallet}
             onChangeRole={setRole}
             escrowConfig={escrowConfig}
             onOrderUpdated={handleOrderCreatedOrUpdated}
             onRefreshOrders={fetchOrders}
+            onReviewSubmitted={(nextReviews, nextSellers) => {
+              setReviews(nextReviews);
+              if (nextSellers.length) setSellers(nextSellers);
+            }}
+            onAuditLogsUpdated={setAuditLogs}
+            onOpenAdminPanel={() => {
+              setProfileInitialWorkspace('admin');
+              setRole('admin');
+              setActiveTab('profile');
+            }}
           />
         )}
 
@@ -1002,23 +1388,58 @@ export default function App() {
             onConnectDemoBurner={handleConnectDemoBurner}
             onRequestAirdrop={handleRequestAirdrop}
             onRefreshBalance={handleRefreshBalance}
-            onRefreshEscrow={fetchEscrowInfo}
             onDisconnect={handleDisconnect}
             onGoToOrders={() => setActiveTab('orders')}
           />
         )}
+
+        {activeTab === 'profile' && (
+          <ProfileWorkspaceView
+            userAccount={userAccount}
+            role={role}
+            initialWorkspace={profileInitialWorkspace}
+            latamCountry={latamCountry}
+            wallet={wallet}
+            orders={orders}
+            products={products}
+            sellers={sellers}
+            reels={reels}
+            followedSellers={followedSellers}
+            savedProducts={savedProducts}
+            reports={reports}
+            auditLogs={auditLogs}
+            platformSettings={platformSettings}
+            onChangeRole={setRole}
+            onChangeLatamCountry={handleChangeLatamCountry}
+            onOpenAuthModal={() => setAuthModalOpen(true)}
+            onOpenOrders={() => setActiveTab('orders')}
+            onOpenWallet={() => setActiveTab('wallet')}
+            onOpenChats={() => setActiveTab('chats')}
+            onOpenProduct={(p) => setSelectedProduct(p)}
+            onOpenSeller={(s) => setSelectedSeller(s)}
+            onOpenSellModal={() => setSellModalOpen(true)}
+            onUpdateProduct={handleUpdateProduct}
+            onResolveDispute={handleResolveDispute}
+            onModerateReport={handleModerateReport}
+            onToggleSuspendSeller={handleToggleSuspendSeller}
+            onSavePlatformSettings={handleSavePlatformSettings}
+          />
+        )}
       </main>
 
-      {/* Mobile Fixed 5-Tab Bottom Bar */}
+      {/* Mobile Fixed 5-Tab Bottom Bar per Section 3: Inicio, Explorar, Shopping, Mensajes, Perfil */}
       <nav
         className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-[64px] bg-[#0D1B22]/95 backdrop-blur-md border-t border-white/10 grid grid-cols-5 items-center px-1"
         aria-label="Navegación móvil"
       >
         <button
-          onClick={() => setActiveTab('feed')}
+          onClick={() => {
+            setActiveTab('feed');
+            if (feedMode === 'en-vivo') setFeedMode('para-ti');
+          }}
           className="h-full flex flex-col items-center justify-center gap-0.5"
         >
-          <Compass
+          <Home
             className={`w-5 h-5 ${
               activeTab === 'feed' ? 'text-[#10B981]' : 'text-zinc-400'
             }`}
@@ -1028,7 +1449,43 @@ export default function App() {
               activeTab === 'feed' ? 'text-[#10B981]' : 'text-zinc-400'
             }`}
           >
+            Inicio
+          </span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('explore')}
+          className="h-full flex flex-col items-center justify-center gap-0.5"
+        >
+          <Compass
+            className={`w-5 h-5 ${
+              activeTab === 'explore' ? 'text-[#10B981]' : 'text-zinc-400'
+            }`}
+          />
+          <span
+            className={`text-[10px] font-medium whitespace-nowrap ${
+              activeTab === 'explore' ? 'text-[#10B981]' : 'text-zinc-400'
+            }`}
+          >
             Explorar
+          </span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('shopping')}
+          className="h-full flex flex-col items-center justify-center gap-0.5"
+        >
+          <ShoppingBag
+            className={`w-5 h-5 ${
+              activeTab === 'shopping' ? 'text-[#10B981]' : 'text-zinc-400'
+            }`}
+          />
+          <span
+            className={`text-[10px] font-medium whitespace-nowrap ${
+              activeTab === 'shopping' ? 'text-[#10B981]' : 'text-zinc-400'
+            }`}
+          >
+            Shopping
           </span>
         </button>
 
@@ -1046,38 +1503,32 @@ export default function App() {
               activeTab === 'chats' ? 'text-[#10B981]' : 'text-zinc-400'
             }`}
           >
-            Chats
+            Mensajes
           </span>
         </button>
 
-        <div className="flex flex-col items-center justify-center -mt-4">
-          <button
-            onClick={() => setSellModalOpen(true)}
-            className="w-12 h-12 rounded-full bg-[#10B981] hover:bg-[#059669] text-white shadow-lg shadow-[#10B981]/30 flex items-center justify-center border-4 border-[#071014] transition-transform active:scale-95"
-            aria-label="Vender"
-          >
-            <Plus className="w-6 h-6 stroke-[2.5]" />
-          </button>
-          <span className="text-[10px] font-semibold text-zinc-200 mt-0.5 whitespace-nowrap">
-            Vender
-          </span>
-        </div>
-
         <button
-          onClick={() => setActiveTab('orders')}
+          onClick={() => {
+            setProfileInitialWorkspace(undefined);
+            setActiveTab('profile');
+          }}
           className="h-full flex flex-col items-center justify-center gap-0.5 relative"
         >
-          <PackageCheck
+          <User
             className={`w-5 h-5 ${
-              activeTab === 'orders' ? 'text-[#10B981]' : 'text-zinc-400'
+              activeTab === 'profile' || activeTab === 'orders' || activeTab === 'wallet'
+                ? 'text-[#10B981]'
+                : 'text-zinc-400'
             }`}
           />
           <span
             className={`text-[10px] font-medium whitespace-nowrap ${
-              activeTab === 'orders' ? 'text-[#10B981]' : 'text-zinc-400'
+              activeTab === 'profile' || activeTab === 'orders' || activeTab === 'wallet'
+                ? 'text-[#10B981]'
+                : 'text-zinc-400'
             }`}
           >
-            Pedidos
+            Perfil
           </span>
           {activeOrdersCount > 0 && (
             <span className="absolute top-1.5 right-3 text-[10px] font-mono font-bold text-[#10B981]">
@@ -1085,25 +1536,14 @@ export default function App() {
             </span>
           )}
         </button>
-
-        <button
-          onClick={() => setActiveTab('wallet')}
-          className="h-full flex flex-col items-center justify-center gap-0.5"
-        >
-          <Wallet
-            className={`w-5 h-5 ${
-              activeTab === 'wallet' ? 'text-[#10B981]' : 'text-zinc-400'
-            }`}
-          />
-          <span
-            className={`text-[10px] font-medium whitespace-nowrap ${
-              activeTab === 'wallet' ? 'text-[#10B981]' : 'text-zinc-400'
-            }`}
-          >
-            Wallet
-          </span>
-        </button>
       </nav>
+
+      {/* Toast Feedback */}
+      {toastMessage && (
+        <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-50 px-4 py-2.5 rounded-xl bg-[#0D1B22] border border-[#10B981]/40 text-xs font-semibold text-white shadow-2xl">
+          {toastMessage}
+        </div>
+      )}
 
       {/* Account Sign-In / Onboarding Screen */}
       <AuthWelcomeModal
@@ -1115,7 +1555,7 @@ export default function App() {
         onClose={() => setAuthModalOpen(false)}
       />
 
-      {/* Modals */}
+      {/* Modals & Drawers */}
       <SellActionModal
         isOpen={sellModalOpen}
         sellers={sellers}
@@ -1126,6 +1566,28 @@ export default function App() {
         onQuickEscrowOffer={(p) =>
           startCheckout(p, p.variants[0] || 'Estándar')
         }
+      />
+
+      <CartDrawerModal
+        isOpen={cartOpen}
+        items={cartItems}
+        products={products}
+        sellers={sellers}
+        latamCountry={latamCountry}
+        onClose={() => setCartOpen(false)}
+        onUpdateQuantity={handleUpdateCartQty}
+        onRemoveItem={handleRemoveCartItem}
+        onCheckoutItem={(product, variant, qty, cartItemId) =>
+          startCheckout(product, variant, qty, cartItemId)
+        }
+      />
+
+      <NotificationsDrawer
+        isOpen={notificationsOpen}
+        notifications={notifications}
+        onClose={() => setNotificationsOpen(false)}
+        onMarkAllRead={() => void handleMarkAllNotificationsRead()}
+        onNavigateTab={(tab) => setActiveTab(tab)}
       />
 
       <WalletModal
@@ -1155,6 +1617,9 @@ export default function App() {
         isFollowing={selectedSeller ? !!followedSellers[selectedSeller.id] : false}
         onToggleFollow={handleToggleFollow}
         onStartChat={(sellerId) => void handleStartChat(sellerId)}
+        onReportSeller={(seller, reason) =>
+          handleReportItem('seller', seller.id, seller.name, reason)
+        }
         onSelectProduct={(p) => {
           setSelectedSeller(null);
           setSelectedProduct(p);
@@ -1170,6 +1635,8 @@ export default function App() {
             : null
         }
         relatedProducts={products}
+        reviews={reviews}
+        isSaved={selectedProduct ? !!savedProducts[selectedProduct.id] : false}
         latamCountry={latamCountry}
         onClose={() => setSelectedProduct(null)}
         onOpenSeller={(s) => {
@@ -1177,7 +1644,15 @@ export default function App() {
           setSelectedSeller(s);
         }}
         onSelectProduct={(p) => setSelectedProduct(p)}
-        onStartCheckout={startCheckout}
+        onToggleSave={(id) => void handleToggleSaveProduct(id)}
+        onAskSeller={(sellerId, title) =>
+          void handleStartChat(sellerId, `Consulta: ${title}`)
+        }
+        onReportProduct={(product, reason) =>
+          handleReportItem('product', product.id, product.title, reason)
+        }
+        onAddToCart={handleAddToCart}
+        onStartCheckout={(p, v) => startCheckout(p, v)}
       />
 
       <CheckoutEscrowModal
@@ -1189,6 +1664,7 @@ export default function App() {
             : null
         }
         initialVariant={checkoutTarget?.variant || ''}
+        initialQuantity={checkoutTarget?.quantity || 1}
         buyerName={userAccount?.name || 'Comprador Demo'}
         latamCountry={latamCountry}
         onChangeLatamCountry={handleChangeLatamCountry}
@@ -1200,6 +1676,11 @@ export default function App() {
         onRequestAirdrop={handleRequestAirdrop}
         onRefreshBalance={handleRefreshBalance}
         onOrderCreatedOrUpdated={handleOrderCreatedOrUpdated}
+        onOrderCompleted={() => {
+          if (checkoutTarget?.cartItemId) {
+            handleRemoveCartItem(checkoutTarget.cartItemId);
+          }
+        }}
         onGoToOrders={() => setActiveTab('orders')}
       />
     </div>

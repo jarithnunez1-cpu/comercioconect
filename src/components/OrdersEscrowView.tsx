@@ -1,20 +1,26 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   ExternalLink,
   Image as ImageIcon,
   ImagePlus,
+  KeyRound,
   Lock,
   PackageCheck,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Star,
   Truck,
   User,
 } from 'lucide-react';
 import type {
+  AuditLogEntry,
   EscrowOrder,
   EscrowServerConfig,
+  ProductReview,
+  Seller,
   UserRole,
   WalletState,
 } from '../types';
@@ -33,12 +39,17 @@ import { ResilientImage } from './ResilientImage';
 interface OrdersEscrowViewProps {
   orders: EscrowOrder[];
   role: UserRole;
+  buyerName?: string;
+  buyerHandle?: string;
   latamCountry?: LatamCountryCode;
   wallet: WalletState;
   onChangeRole: (role: UserRole) => void;
   escrowConfig: EscrowServerConfig | null;
   onOrderUpdated: (order: EscrowOrder) => void;
   onRefreshOrders: () => Promise<void>;
+  onReviewSubmitted?: (reviews: ProductReview[], sellers: Seller[], orderId: string) => void;
+  onAuditLogsUpdated?: (logs: AuditLogEntry[]) => void;
+  onOpenAdminPanel?: () => void;
 }
 
 const STATUS_LABELS: Record<EscrowOrder['status'], string> = {
@@ -47,6 +58,7 @@ const STATUS_LABELS: Record<EscrowOrder['status'], string> = {
   SELLER_ACCEPTED: 'Aceptado por el vendedor',
   DELIVERED_PENDING_CONFIRMATION: 'Entregado · Pendiente de confirmación',
   FUNDS_RELEASED: 'Fondos liberados al vendedor',
+  DISPUTED: 'En disputa · Desembolso pausado',
   REFUNDED: 'Reembolsado al comprador',
 };
 
@@ -70,6 +82,8 @@ function getCompletedStepIndex(status: EscrowOrder['status']): number {
       return 3;
     case 'FUNDS_RELEASED':
       return 4;
+    case 'DISPUTED':
+      return 3;
     case 'REFUNDED':
       return 1;
   }
@@ -78,12 +92,17 @@ function getCompletedStepIndex(status: EscrowOrder['status']): number {
 export function OrdersEscrowView({
   orders,
   role,
+  buyerName = 'Comprador Demo',
+  buyerHandle = '@comprador',
   latamCountry = 'BO',
   wallet,
   onChangeRole,
   escrowConfig,
   onOrderUpdated,
   onRefreshOrders,
+  onReviewSubmitted,
+  onAuditLogsUpdated,
+  onOpenAdminPanel,
 }: OrdersEscrowViewProps) {
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [errorByOrder, setErrorByOrder] = useState<Record<string, string>>({});
@@ -104,6 +123,94 @@ export function OrdersEscrowView({
   const [trackingDrafts, setTrackingDrafts] = useState<Record<string, string>>({});
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [evidenceImagesByOrder, setEvidenceImagesByOrder] = useState<Record<string, string>>({});
+  const [disputeOpenOrderId, setDisputeOpenOrderId] = useState<string | null>(null);
+  const [disputeDrafts, setDisputeDrafts] = useState<Record<string, string>>({});
+  const [reviewOpenOrderId, setReviewOpenOrderId] = useState<string | null>(null);
+  const [reviewRatings, setReviewRatings] = useState<Record<string, number>>({});
+  const [reviewComments, setReviewComments] = useState<Record<string, string>>({});
+
+  const handleOpenDispute = async (order: EscrowOrder) => {
+    const reason = (disputeDrafts[order.id] || '').trim();
+    if (!reason) {
+      setErrorByOrder((prev) => ({
+        ...prev,
+        [order.id]: 'Describe el motivo de tu reclamo antes de enviarlo.',
+      }));
+      return;
+    }
+    setBusyOrderId(order.id);
+    setErrorByOrder((prev) => ({ ...prev, [order.id]: '' }));
+    try {
+      const res = await fetch(`/api/orders/${order.id}/dispute`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason, openedBy: buyerName }),
+      });
+      const json = (await res.json()) as {
+        order?: EscrowOrder;
+        auditLogs?: AuditLogEntry[];
+        error?: string;
+      };
+      if (!res.ok || !json.order) {
+        throw new Error(json.error || 'No se pudo abrir el reclamo.');
+      }
+      onOrderUpdated(json.order);
+      if (json.auditLogs) onAuditLogsUpdated?.(json.auditLogs);
+      setDisputeOpenOrderId(null);
+    } catch (err) {
+      setErrorByOrder((prev) => ({
+        ...prev,
+        [order.id]: err instanceof Error ? err.message : String(err),
+      }));
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleSubmitReview = async (order: EscrowOrder) => {
+    const comment = (reviewComments[order.id] || '').trim();
+    const rating = reviewRatings[order.id] || 5;
+    if (!comment) {
+      setErrorByOrder((prev) => ({
+        ...prev,
+        [order.id]: 'Escribe una breve reseña antes de publicar.',
+      }));
+      return;
+    }
+    setBusyOrderId(order.id);
+    setErrorByOrder((prev) => ({ ...prev, [order.id]: '' }));
+    try {
+      const res = await fetch(`/api/products/${order.productId}/reviews`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: order.id,
+          authorName: buyerName,
+          authorHandle: buyerHandle,
+          rating,
+          comment,
+        }),
+      });
+      const json = (await res.json()) as {
+        reviews?: ProductReview[];
+        sellers?: Seller[];
+        error?: string;
+      };
+      if (!res.ok || !json.reviews) {
+        throw new Error(json.error || 'No se pudo publicar la calificación.');
+      }
+      onReviewSubmitted?.(json.reviews, json.sellers || [], order.id);
+      onOrderUpdated({ ...order, reviewSubmitted: true });
+      setReviewOpenOrderId(null);
+    } catch (err) {
+      setErrorByOrder((prev) => ({
+        ...prev,
+        [order.id]: err instanceof Error ? err.message : String(err),
+      }));
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
 
   const handleInspectPda = async (order: EscrowOrder) => {
     if (!order.escrowPda) return;
@@ -366,7 +473,7 @@ export function OrdersEscrowView({
           <p className="text-xs text-zinc-400 leading-relaxed max-w-2xl">
             {escrowConfig?.escrowProgramVerified && escrowConfig.escrowProgramId
               ? `Programa on-chain verificado (${shortAddress(escrowConfig.escrowProgramId, 6)}). Los pagos en Solana Directo crean cuentas PDA reales con retención y liberación controlada por el contrato.`
-              : 'Custodia demostrativa: los pagos reales de Devnet se transfieren a la bóveda del MVP y se liberan mediante transacción firmada en Devnet al confirmar el comprador. Puedes conectar tu Program ID Anchor en la pestaña Wallet.'}
+              : 'Custodia protegida en Solana Devnet: los pagos en SOL quedan retenidos en la bóveda Escrow hasta que el comercio registra el despacho y el comprador confirma la entrega.'}
           </p>
         </div>
 
@@ -479,21 +586,28 @@ export function OrdersEscrowView({
                 <div className="px-5 py-4 bg-[#071014]/60 border-b border-white/10">
                   <div className="grid grid-cols-5 gap-2">
                     {STEPS.map((step, idx) => {
-                      const done = order.status !== 'REFUNDED' && idx <= activeIdx;
+                      const done =
+                        order.status !== 'REFUNDED' &&
+                        order.status !== 'DISPUTED' &&
+                        idx <= activeIdx;
                       return (
                         <div key={step.key} className="space-y-1.5">
                           <div
                             className={`h-1.5 rounded-full transition-colors ${
-                              order.status === 'REFUNDED' && idx <= 1
+                              order.status === 'DISPUTED' && idx <= activeIdx
                                 ? 'bg-amber-400'
-                                : done
-                                  ? 'bg-[#10B981]'
-                                  : 'bg-white/10'
+                                : order.status === 'REFUNDED' && idx <= 1
+                                  ? 'bg-amber-400'
+                                  : done
+                                    ? 'bg-[#10B981]'
+                                    : 'bg-white/10'
                             }`}
                           />
                           <div
                             className={`text-[11px] font-medium truncate ${
-                              done ? 'text-white' : 'text-zinc-500'
+                              done || (order.status === 'DISPUTED' && idx <= activeIdx)
+                                ? 'text-white'
+                                : 'text-zinc-500'
                             }`}
                           >
                             {step.label}
@@ -681,23 +795,72 @@ export function OrdersEscrowView({
                     </div>
                   )}
 
-                  {/* Role-specific interactive controls */}
-                  {order.status !== 'FUNDS_RELEASED' && order.status !== 'REFUNDED' && (
-                    <div className="p-4 rounded-xl bg-white/[0.03] border border-white/10 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="text-zinc-300 font-medium inline-flex items-center gap-1.5">
-                          <User className="w-3.5 h-3.5 text-[#10B981]" />
-                          {role === 'buyer'
-                            ? 'Acciones disponibles como Comprador'
-                            : `Acciones disponibles como Vendedor (${order.sellerName})`}
+                  {/* Delivery OTP & Dispute Banner */}
+                  {order.deliveryOtp &&
+                    order.status !== 'FUNDS_RELEASED' &&
+                    order.status !== 'REFUNDED' && (
+                      <div className="px-4 py-3 rounded-xl bg-[#071014] border border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="inline-flex items-center gap-2 text-zinc-300">
+                          <KeyRound className="w-4 h-4 text-[#10B981]" />
+                          Código OTP de entrega segura:
                         </span>
-                        <button
-                          onClick={() => onChangeRole(role === 'buyer' ? 'seller' : 'buyer')}
-                          className="text-[#10B981] hover:underline font-medium"
-                        >
-                          Cambiar a {role === 'buyer' ? 'Vista Vendedor' : 'Vista Comprador'}
-                        </button>
+                        <code className="font-mono text-sm font-bold tracking-widest text-[#10B981] tabular-nums">
+                          {order.deliveryOtp}
+                        </code>
                       </div>
+                    )}
+
+                  {order.dispute && (
+                    <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/25 space-y-1.5 text-xs">
+                      <div className="flex items-center justify-between gap-2 font-semibold text-amber-200">
+                        <span className="inline-flex items-center gap-1.5">
+                          <AlertTriangle className="w-4 h-4" />
+                          {order.dispute.status === 'OPEN'
+                            ? 'Reclamo abierto · Desembolso pausado en revisión'
+                            : order.dispute.status === 'RESOLVED_RELEASE'
+                              ? 'Disputa resuelta · Liberado al vendedor'
+                              : 'Disputa resuelta · Reembolsado al comprador'}
+                        </span>
+                      </div>
+                      <p className="text-zinc-200 leading-relaxed">
+                        Motivo: {order.dispute.reason}
+                      </p>
+                      {order.dispute.resolutionNote && (
+                        <p className="text-zinc-300 leading-relaxed pt-1 border-t border-amber-500/20">
+                          Resolución: {order.dispute.resolutionNote}
+                        </p>
+                      )}
+                      {order.status === 'DISPUTED' && onOpenAdminPanel && (
+                        <button
+                          type="button"
+                          onClick={onOpenAdminPanel}
+                          className="mt-1 text-[#10B981] font-semibold hover:underline"
+                        >
+                          Revisar y resolver en Panel Administrativo →
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Role-specific interactive controls */}
+                  {order.status !== 'FUNDS_RELEASED' &&
+                    order.status !== 'REFUNDED' &&
+                    order.status !== 'DISPUTED' && (
+                      <div className="p-4 rounded-xl bg-white/[0.03] border border-white/10 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="text-zinc-300 font-medium inline-flex items-center gap-1.5">
+                            <User className="w-3.5 h-3.5 text-[#10B981]" />
+                            {role === 'seller'
+                              ? `Acciones disponibles como Vendedor (${order.sellerName})`
+                              : 'Acciones disponibles como Comprador'}
+                          </span>
+                          <button
+                            onClick={() => onChangeRole(role === 'seller' ? 'buyer' : 'seller')}
+                            className="text-[#10B981] hover:underline font-medium"
+                          >
+                            Cambiar a {role === 'seller' ? 'Vista Comprador' : 'Vista Vendedor'}
+                          </button>
+                        </div>
 
                       {order.status === 'CREATED_AWAITING_DEPOSIT' && (
                         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -809,7 +972,7 @@ export function OrdersEscrowView({
                           </p>
                         )}
 
-                      {role === 'buyer' &&
+                      {role !== 'seller' &&
                         (order.status === 'ESCROW_FUNDED' ||
                           order.status === 'SELLER_ACCEPTED') && (
                           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -817,18 +980,31 @@ export function OrdersEscrowView({
                               Tus fondos siguen protegidos en Escrow. Cambia a{' '}
                               <strong className="text-white">Vista Vendedor</strong> para simular la aceptación y entrega.
                             </p>
-                            <button
-                              onClick={() => void handleRefundOrder(order)}
-                              disabled={isBusy}
-                              className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-300 inline-flex items-center gap-1.5"
-                            >
-                              <RotateCcw className="w-3.5 h-3.5" />
-                              Cancelar y reembolsar
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                onClick={() =>
+                                  setDisputeOpenOrderId((prev) =>
+                                    prev === order.id ? null : order.id,
+                                  )
+                                }
+                                className="min-h-[38px] px-3 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-xs text-amber-200 inline-flex items-center gap-1.5"
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                                Abrir reclamo
+                              </button>
+                              <button
+                                onClick={() => void handleRefundOrder(order)}
+                                disabled={isBusy}
+                                className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-300 inline-flex items-center gap-1.5"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                Cancelar y reembolsar
+                              </button>
+                            </div>
                           </div>
                         )}
 
-                      {role === 'buyer' &&
+                      {role !== 'seller' &&
                         order.status === 'DELIVERED_PENDING_CONFIRMATION' && (
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <p className="text-xs text-zinc-300">
@@ -838,20 +1014,136 @@ export function OrdersEscrowView({
                               </strong>{' '}
                               al comercio.
                             </p>
-                            <button
-                              onClick={() => void handleConfirmRelease(order)}
-                              disabled={isBusy}
-                              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#14F195] hover:bg-[#10d984] disabled:opacity-50 text-[#0A0B0E] text-xs font-bold inline-flex items-center gap-2 transition-colors"
-                            >
-                              <CheckCircle2 className="w-4 h-4" />
-                              {isBusy
-                                ? 'Ejecutando transacción en Devnet…'
-                                : order.escrowPda
-                                  ? 'Confirmar y liberar PDA (Anchor)'
-                                  : 'Confirmar entrega y liberar fondos'}
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                onClick={() =>
+                                  setDisputeOpenOrderId((prev) =>
+                                    prev === order.id ? null : order.id,
+                                  )
+                                }
+                                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5"
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                                Reportar problema
+                              </button>
+                              <button
+                                onClick={() => void handleConfirmRelease(order)}
+                                disabled={isBusy}
+                                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#14F195] hover:bg-[#10d984] disabled:opacity-50 text-[#0A0B0E] text-xs font-bold inline-flex items-center gap-2 transition-colors"
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                                {isBusy
+                                  ? 'Ejecutando transacción en Devnet…'
+                                  : order.escrowPda
+                                    ? 'Confirmar y liberar PDA (Anchor)'
+                                    : 'Confirmar entrega y liberar fondos'}
+                              </button>
+                            </div>
                           </div>
                         )}
+
+                      {disputeOpenOrderId === order.id && (
+                        <div className="pt-3 border-t border-white/10 space-y-2.5">
+                          <div className="text-xs font-semibold text-amber-200">
+                            Abrir reclamo / disputa (pausa la liquidación al vendedor)
+                          </div>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              value={disputeDrafts[order.id] || ''}
+                              onChange={(e) =>
+                                setDisputeDrafts((p) => ({ ...p, [order.id]: e.target.value }))
+                              }
+                              placeholder="Ej. Producto dañado, paquete no recibido o talla incorrecta…"
+                              className="flex-1 px-3 py-2 rounded-lg bg-[#071014] border border-white/15 text-xs text-white focus:outline-none focus:border-amber-400"
+                            />
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleOpenDispute(order)}
+                              className="min-h-[38px] px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#071014] text-xs font-bold shrink-0"
+                            >
+                              Enviar reclamo
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Verified Purchase Review Section after Release */}
+                  {order.status === 'FUNDS_RELEASED' && !order.reviewSubmitted && (
+                    <div className="p-4 rounded-xl bg-[#071014] border border-[#10B981]/25 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs text-zinc-200 font-medium inline-flex items-center gap-1.5">
+                          <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
+                          Compra verificada completada · Comparte tu calificación con otros compradores
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReviewOpenOrderId((prev) => (prev === order.id ? null : order.id))
+                          }
+                          className="text-xs font-semibold text-[#10B981] hover:underline"
+                        >
+                          {reviewOpenOrderId === order.id ? 'Ocultar' : 'Calificar producto'}
+                        </button>
+                      </div>
+
+                      {reviewOpenOrderId === order.id && (
+                        <div className="space-y-3 pt-2 border-t border-white/10">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs text-zinc-400 mr-1">Puntuación:</span>
+                            {[1, 2, 3, 4, 5].map((num) => {
+                              const current = reviewRatings[order.id] || 5;
+                              return (
+                                <button
+                                  key={num}
+                                  type="button"
+                                  onClick={() =>
+                                    setReviewRatings((p) => ({ ...p, [order.id]: num }))
+                                  }
+                                  className="p-1"
+                                  aria-label={`${num} estrellas`}
+                                >
+                                  <Star
+                                    className={`w-5 h-5 ${
+                                      num <= current
+                                        ? 'text-amber-400 fill-amber-400'
+                                        : 'text-zinc-600'
+                                    }`}
+                                  />
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              value={reviewComments[order.id] || ''}
+                              onChange={(e) =>
+                                setReviewComments((p) => ({ ...p, [order.id]: e.target.value }))
+                              }
+                              placeholder="Cuéntale a la comunidad cómo llegó tu pedido…"
+                              className="flex-1 px-3 py-2 rounded-lg bg-[#0D1B22] border border-white/15 text-xs text-white focus:outline-none focus:border-[#10B981]"
+                            />
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleSubmitReview(order)}
+                              className="min-h-[38px] px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#071014] text-xs font-bold shrink-0"
+                            >
+                              Publicar reseña
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {order.status === 'FUNDS_RELEASED' && order.reviewSubmitted && (
+                    <div className="px-4 py-2.5 rounded-xl bg-[#10B981]/10 border border-[#10B981]/20 text-xs text-[#10B981] font-medium">
+                      Reseña verificada publicada en la ficha de {order.productTitle}.
                     </div>
                   )}
 

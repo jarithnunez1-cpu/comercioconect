@@ -1,4 +1,5 @@
-import { MapPin, MessageCircle, ShieldCheck, Star, UserCheck, UserPlus, X } from 'lucide-react';
+import { useState } from 'react';
+import { Flag, MapPin, MessageCircle, ShieldCheck, Star, UserCheck, UserPlus, X } from 'lucide-react';
 import type { Product, Seller } from '../types';
 import { formatLatamPrice, type LatamCountryCode } from '../lib/latamCurrency';
 import { shortAddress } from '../lib/solana';
@@ -12,6 +13,7 @@ interface SellerProfileModalProps {
   onToggleFollow: (sellerId: string) => void;
   onSelectProduct: (product: Product) => void;
   onStartChat?: (sellerId: string) => void;
+  onReportSeller?: (seller: Seller, reason: string) => Promise<void>;
   onClose: () => void;
 }
 
@@ -23,8 +25,13 @@ export function SellerProfileModal({
   onToggleFollow,
   onSelectProduct,
   onStartChat,
+  onReportSeller,
   onClose,
 }: SellerProfileModalProps) {
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState('');
+  const [reportSent, setReportSent] = useState(false);
+
   if (!seller) return null;
 
   const sellerProducts = products.filter((p) => p.sellerId === seller.id);
@@ -138,13 +145,61 @@ export function SellerProfileModal({
             </div>
           </div>
 
-          <div className="flex items-center justify-between text-xs text-zinc-400">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
             <span className="inline-flex items-center gap-1.5 text-[#10B981]">
               <ShieldCheck className="w-4 h-4" />
-              Comercio de demostración habilitado para Escrow Devnet
+              Comercio habilitado para Escrow Devnet
             </span>
-            <span className="font-mono">{shortAddress(seller.devnetPubkey, 5)}</span>
+            <div className="flex items-center gap-3">
+              <span className="font-mono">{shortAddress(seller.devnetPubkey, 5)}</span>
+              {onReportSeller && (
+                <button
+                  type="button"
+                  onClick={() => setReportOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 text-zinc-400 hover:text-amber-300 transition-colors"
+                >
+                  <Flag className="w-3.5 h-3.5" />
+                  Reportar
+                </button>
+              )}
+            </div>
           </div>
+
+          {reportSent && (
+            <div className="p-3 rounded-xl bg-[#10B981]/10 border border-[#10B981]/25 text-xs text-[#10B981]">
+              Reporte enviado al panel de moderación.
+            </div>
+          )}
+
+          {reportOpen && onReportSeller && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!reportReason.trim()) return;
+                void onReportSeller(seller, reportReason.trim()).then(() => {
+                  setReportReason('');
+                  setReportOpen(false);
+                  setReportSent(true);
+                  setTimeout(() => setReportSent(false), 3000);
+                });
+              }}
+              className="p-3.5 rounded-xl bg-[#071014] border border-white/10 flex flex-col sm:flex-row gap-2"
+            >
+              <input
+                type="text"
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                placeholder="Motivo del reporte sobre esta tienda…"
+                className="flex-1 px-3 py-2 rounded-lg bg-[#0D1B22] border border-white/15 text-xs text-white focus:outline-none focus:border-[#10B981]"
+              />
+              <button
+                type="submit"
+                className="min-h-[36px] px-4 rounded-lg bg-amber-400 text-[#071014] text-xs font-bold shrink-0"
+              >
+                Enviar
+              </button>
+            </form>
+          )}
 
           <div className="space-y-3">
             <h3 className="text-sm font-semibold text-white">

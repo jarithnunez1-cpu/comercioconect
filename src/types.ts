@@ -1,8 +1,15 @@
-export type AppTab = 'feed' | 'chats' | 'orders' | 'wallet';
+export type AppTab =
+  | 'feed'
+  | 'explore'
+  | 'shopping'
+  | 'chats'
+  | 'orders'
+  | 'wallet'
+  | 'profile';
 
-export type FeedMode = 'siguiendo' | 'para-ti' | 'en-vivo' | 'cerca-de-mi' | 'catalogo';
+export type FeedMode = 'siguiendo' | 'para-ti' | 'en-vivo' | 'cerca-de-mi';
 
-export type UserRole = 'buyer' | 'seller';
+export type UserRole = 'buyer' | 'seller' | 'admin';
 
 export interface UserAccount {
   id: string;
@@ -29,6 +36,7 @@ export interface Seller {
   coverImageUrl: string;
   devnetPubkey: string;
   isDemoVerified: boolean;
+  suspended?: boolean;
 }
 
 export interface Product {
@@ -43,6 +51,29 @@ export interface Product {
   description: string;
   shippingNote: string;
   imageUrl: string;
+  estimatedDelivery?: string;
+  isFeatured?: boolean;
+  isActive?: boolean;
+}
+
+export interface ProductReview {
+  id: string;
+  productId: string;
+  orderId?: string;
+  authorName: string;
+  authorHandle: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+  verifiedPurchase: boolean;
+}
+
+export interface CartItem {
+  id: string;
+  productId: string;
+  sellerId: string;
+  variant: string;
+  quantity: number;
 }
 
 export interface ReelComment {
@@ -68,6 +99,7 @@ export interface VideoReel {
   videoUrl?: string;
   accentTint: string;
   highlights: string[];
+  isHidden?: boolean;
 }
 
 export interface LiveChatMessage {
@@ -91,6 +123,7 @@ export interface DirectChatThread {
   sellerId: string;
   lastMessageAt: string;
   unreadCount: number;
+  contextLabel?: string;
   messages: Array<{
     id: string;
     sender: 'buyer' | 'seller';
@@ -105,7 +138,17 @@ export type OrderStatus =
   | 'SELLER_ACCEPTED'
   | 'DELIVERED_PENDING_CONFIRMATION'
   | 'FUNDS_RELEASED'
+  | 'DISPUTED'
   | 'REFUNDED';
+
+export interface OrderDispute {
+  reason: string;
+  openedBy: string;
+  openedAt: string;
+  status: 'OPEN' | 'RESOLVED_RELEASE' | 'RESOLVED_REFUND';
+  resolutionNote?: string;
+  resolvedAt?: string;
+}
 
 export interface EscrowOrder {
   id: string;
@@ -135,6 +178,9 @@ export interface EscrowOrder {
   onChainVerified: boolean;
   isSimulatedTx: boolean;
   shippingAddress: string;
+  deliveryOtp?: string;
+  dispute?: OrderDispute | null;
+  reviewSubmitted?: boolean;
   deliveryEvidence: {
     trackingCode: string;
     note: string;
@@ -148,6 +194,42 @@ export interface EscrowOrder {
     txSignature?: string | null;
     note?: string;
   }>;
+}
+
+export interface AppNotification {
+  id: string;
+  type: 'order' | 'message' | 'live' | 'payment' | 'dispute' | 'follow';
+  title: string;
+  body: string;
+  timestamp: string;
+  read: boolean;
+  targetTab?: AppTab;
+}
+
+export interface ModerationReport {
+  id: string;
+  targetType: 'product' | 'reel' | 'seller';
+  targetId: string;
+  targetTitle: string;
+  reason: string;
+  reporterHandle: string;
+  status: 'open' | 'resolved' | 'dismissed';
+  createdAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  actor: string;
+  role: UserRole;
+  action: string;
+  target: string;
+  timestamp: string;
+}
+
+export interface PlatformSettings {
+  escrowFeePercent: number;
+  confirmationWindowHours: number;
+  requireDeliveryEvidence: boolean;
 }
 
 export interface EscrowServerConfig {

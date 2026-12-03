@@ -41,6 +41,7 @@ interface CheckoutEscrowModalProps {
   product: Product | null;
   seller: Seller | null;
   initialVariant: string;
+  initialQuantity?: number;
   buyerName: string;
   latamCountry: LatamCountryCode;
   onChangeLatamCountry: (code: LatamCountryCode) => void;
@@ -52,6 +53,7 @@ interface CheckoutEscrowModalProps {
   onRequestAirdrop: () => Promise<void>;
   onRefreshBalance: () => Promise<void>;
   onOrderCreatedOrUpdated: (order: EscrowOrder) => void;
+  onOrderCompleted?: () => void;
   onGoToOrders: () => void;
 }
 
@@ -60,6 +62,7 @@ export function CheckoutEscrowModal({
   product,
   seller,
   initialVariant,
+  initialQuantity = 1,
   buyerName,
   latamCountry,
   onChangeLatamCountry,
@@ -71,9 +74,10 @@ export function CheckoutEscrowModal({
   onRequestAirdrop,
   onRefreshBalance,
   onOrderCreatedOrUpdated,
+  onOrderCompleted,
   onGoToOrders,
 }: CheckoutEscrowModalProps) {
-  const [quantity, setQuantity] = useState(1);
+  const [quantity, setQuantity] = useState(initialQuantity);
   const [payTab, setPayTab] = useState<'local-latam' | 'solana-direct'>('local-latam');
   const [shippingCountry, setShippingCountry] = useState<LatamCountryCode>(latamCountry);
   const [shippingAddress, setShippingAddress] = useState('Av. Montenegro 1420, La Paz, Bolivia');
@@ -81,6 +85,10 @@ export function CheckoutEscrowModal({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [completedOrder, setCompletedOrder] = useState<EscrowOrder | null>(null);
+
+  useEffect(() => {
+    setQuantity(Math.max(1, initialQuantity));
+  }, [initialQuantity, isOpen]);
 
   useEffect(() => {
     setShippingCountry(latamCountry);
@@ -232,6 +240,7 @@ export function CheckoutEscrowModal({
 
       onOrderCreatedOrUpdated(depJson.order);
       setCompletedOrder(depJson.order);
+      onOrderCompleted?.();
       if (mode === 'devnet') {
         void onRefreshBalance();
       }

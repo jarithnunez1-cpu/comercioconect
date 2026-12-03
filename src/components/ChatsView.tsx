@@ -134,7 +134,9 @@ export function ChatsView({
                     {activeSeller.name}
                   </div>
                   <div className="text-[11px] text-zinc-400 truncate">
-                    {activeSeller.city} · Respuesta demo automática
+                    {activeThread.contextLabel
+                      ? `${activeThread.contextLabel} · ${activeSeller.city}`
+                      : `${activeSeller.city} · Respuesta demo automática`}
                   </div>
                 </div>
               </div>

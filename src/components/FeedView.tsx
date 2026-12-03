@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Bookmark,
   Check,
   ChevronDown,
   ChevronUp,
@@ -31,11 +32,15 @@ interface FeedViewProps {
   feedMode: FeedMode;
   latamCountry?: LatamCountryCode;
   onChangeFeedMode: (mode: FeedMode) => void;
+  onOpenShopping: () => void;
   followedSellers: Record<string, boolean>;
   likedReels: Record<string, boolean>;
+  savedProducts?: Record<string, boolean>;
   commentsByReel: Record<string, ReelComment[]>;
   onToggleFollow: (sellerId: string) => void;
   onToggleLike: (reelId: string) => void;
+  onToggleSaveProduct?: (productId: string) => void;
+  onAddToCart?: (product: Product, variant: string) => void;
   onAddComment: (reelId: string, text: string) => void;
   onOpenSeller: (seller: Seller) => void;
   onOpenProduct: (product: Product) => void;
@@ -51,11 +56,15 @@ export function FeedView({
   feedMode,
   latamCountry = 'BO',
   onChangeFeedMode,
+  onOpenShopping,
   followedSellers,
   likedReels,
+  savedProducts = {},
   commentsByReel,
   onToggleFollow,
   onToggleLike,
+  onToggleSaveProduct,
+  onAddToCart,
   onAddComment,
   onOpenSeller,
   onOpenProduct,
@@ -298,11 +307,11 @@ export function FeedView({
             </button>
 
             <button
-              onClick={() => onChangeFeedMode('catalogo')}
+              onClick={onOpenShopping}
               className="min-h-[34px] px-3.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap bg-[#0D1B22] text-zinc-200 hover:text-white border border-white/10 inline-flex items-center gap-1.5 transition-colors"
             >
               <ShoppingBag className="w-3.5 h-3.5 text-[#10B981]" />
-              Productos ({products.length})
+              Shopping ({products.length})
             </button>
           </div>
 
@@ -424,10 +433,10 @@ export function FeedView({
                   Descubrir videos en Para ti
                 </button>
                 <button
-                  onClick={() => onChangeFeedMode('catalogo')}
+                  onClick={onOpenShopping}
                   className="flex-1 min-h-[42px] px-4 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-[#10B981]"
                 >
-                  Ver todos los productos ({products.length})
+                  Ir a Shopping ({products.length})
                 </button>
               </div>
             </div>
@@ -603,11 +612,36 @@ export function FeedView({
                           </span>
                         </button>
 
+                        {onToggleSaveProduct && (
+                          <button
+                            onClick={() => {
+                              onToggleSaveProduct(product.id);
+                              setToastMsg(
+                                savedProducts[product.id]
+                                  ? 'Quitado de guardados'
+                                  : 'Producto guardado en tu perfil',
+                              );
+                              setTimeout(() => setToastMsg(null), 2000);
+                            }}
+                            className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 text-white"
+                            aria-label="Guardar producto"
+                          >
+                            <Bookmark
+                              className={`w-6 h-6 ${
+                                savedProducts[product.id]
+                                  ? 'text-[#10B981] fill-[#10B981]'
+                                  : 'text-white'
+                              }`}
+                            />
+                            <span className="text-[11px] font-semibold">Guardar</span>
+                          </button>
+                        )}
+
                         <button
-                          onClick={() => onChangeFeedMode('catalogo')}
+                          onClick={onOpenShopping}
                           className="w-11 h-11 rounded-full bg-[#10B981] text-[#071014] flex items-center justify-center shadow-lg hover:bg-[#059669] transition-colors"
-                          aria-label="Ver otros productos del catálogo"
-                          title="Ver otros productos"
+                          aria-label="Ir a Shopping"
+                          title="Ir a Shopping"
                         >
                           <ShoppingBag className="w-5 h-5" />
                         </button>
@@ -869,13 +903,28 @@ export function FeedView({
             </div>
 
             <div className="space-y-2 pt-2 border-t border-white/10">
-              <button
-                onClick={() => onBuyNow(activeProduct, chosenVariant)}
-                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#071014] font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors"
-              >
-                <ShoppingBag className="w-4 h-4" />
-                Comprar 1-Tap (Escrow)
-              </button>
+              <div className="flex gap-2">
+                {onAddToCart && (
+                  <button
+                    onClick={() => {
+                      onAddToCart(activeProduct, chosenVariant);
+                      setToastMsg(`Agregado al carrito: ${activeProduct.title}`);
+                      setTimeout(() => setToastMsg(null), 2200);
+                    }}
+                    className="min-h-[46px] px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Carrito
+                  </button>
+                )}
+                <button
+                  onClick={() => onBuyNow(activeProduct, chosenVariant)}
+                  className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#071014] font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                  Comprar 1-Tap
+                </button>
+              </div>
               <button
                 onClick={() => setDesktopTab('others')}
                 className="w-full min-h-[38px] px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-200 text-xs font-medium transition-colors"
@@ -893,10 +942,10 @@ export function FeedView({
                 Otros productos disponibles
               </span>
               <button
-                onClick={() => onChangeFeedMode('catalogo')}
+                onClick={onOpenShopping}
                 className="text-xs font-medium text-[#10B981] hover:underline"
               >
-                Ver cuadrícula completa →
+                Ir a Shopping →
               </button>
             </div>
             <div className="space-y-2.5">

@@ -33,7 +33,7 @@ interface ServerUserAccount {
   name: string;
   handle: string;
   city: string;
-  role: 'buyer' | 'seller';
+  role: 'buyer' | 'seller' | 'admin';
   interests: string[];
   avatarInitials: string;
 }
@@ -53,6 +53,7 @@ interface ServerSeller {
   coverImageUrl: string;
   devnetPubkey: string;
   isDemoVerified: boolean;
+  suspended?: boolean;
 }
 
 interface ServerProduct {
@@ -67,6 +68,57 @@ interface ServerProduct {
   description: string;
   shippingNote: string;
   imageUrl: string;
+  estimatedDelivery?: string;
+  isFeatured?: boolean;
+  isActive?: boolean;
+}
+
+interface ServerProductReview {
+  id: string;
+  productId: string;
+  orderId?: string;
+  authorName: string;
+  authorHandle: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+  verifiedPurchase: boolean;
+}
+
+interface ServerNotification {
+  id: string;
+  type: 'order' | 'message' | 'live' | 'payment' | 'dispute' | 'follow';
+  title: string;
+  body: string;
+  timestamp: string;
+  read: boolean;
+  targetTab?: 'feed' | 'explore' | 'shopping' | 'chats' | 'orders' | 'wallet' | 'profile';
+}
+
+interface ServerModerationReport {
+  id: string;
+  targetType: 'product' | 'reel' | 'seller';
+  targetId: string;
+  targetTitle: string;
+  reason: string;
+  reporterHandle: string;
+  status: 'open' | 'resolved' | 'dismissed';
+  createdAt: string;
+}
+
+interface ServerAuditLogEntry {
+  id: string;
+  actor: string;
+  role: 'buyer' | 'seller' | 'admin';
+  action: string;
+  target: string;
+  timestamp: string;
+}
+
+interface ServerPlatformSettings {
+  escrowFeePercent: number;
+  confirmationWindowHours: number;
+  requireDeliveryEvidence: boolean;
 }
 
 interface ServerReelComment {
@@ -92,6 +144,7 @@ interface ServerVideoReel {
   videoUrl?: string;
   accentTint: string;
   highlights: string[];
+  isHidden?: boolean;
 }
 
 interface ServerLiveChatMessage {
@@ -115,12 +168,22 @@ interface ServerDirectChatThread {
   sellerId: string;
   lastMessageAt: string;
   unreadCount: number;
+  contextLabel?: string;
   messages: Array<{
     id: string;
     sender: 'buyer' | 'seller';
     text: string;
     timestamp: string;
   }>;
+}
+
+interface ServerOrderDispute {
+  reason: string;
+  openedBy: string;
+  openedAt: string;
+  status: 'OPEN' | 'RESOLVED_RELEASE' | 'RESOLVED_REFUND';
+  resolutionNote?: string;
+  resolvedAt?: string;
 }
 
 interface ServerOrder {
@@ -151,6 +214,9 @@ interface ServerOrder {
   onChainVerified: boolean;
   isSimulatedTx: boolean;
   shippingAddress: string;
+  deliveryOtp?: string;
+  dispute?: ServerOrderDispute | null;
+  reviewSubmitted?: boolean;
   deliveryEvidence: {
     trackingCode: string;
     note: string;
@@ -177,6 +243,12 @@ interface PersistedDatabase {
   reels: ServerVideoReel[];
   followsByUser: Record<string, Record<string, boolean>>;
   likesByUser: Record<string, Record<string, boolean>>;
+  savedProductsByUser?: Record<string, Record<string, boolean>>;
+  reviews?: ServerProductReview[];
+  notificationsByUser?: Record<string, ServerNotification[]>;
+  reports?: ServerModerationReport[];
+  auditLogs?: ServerAuditLogEntry[];
+  platformSettings?: ServerPlatformSettings;
   liveSession: ServerLiveSession;
   liveMessages: ServerLiveChatMessage[];
   chatsByUser: Record<string, ServerDirectChatThread[]>;
@@ -194,6 +266,12 @@ interface RuntimeDatabase {
   reels: ServerVideoReel[];
   followsByUser: Record<string, Record<string, boolean>>;
   likesByUser: Record<string, Record<string, boolean>>;
+  savedProductsByUser: Record<string, Record<string, boolean>>;
+  reviews: ServerProductReview[];
+  notificationsByUser: Record<string, ServerNotification[]>;
+  reports: ServerModerationReport[];
+  auditLogs: ServerAuditLogEntry[];
+  platformSettings: ServerPlatformSettings;
   liveSession: ServerLiveSession;
   liveMessages: ServerLiveChatMessage[];
   chatsByUser: Record<string, ServerDirectChatThread[]>;
@@ -624,6 +702,99 @@ const SEED_LIVE_MESSAGES: ServerLiveChatMessage[] = [
   },
 ];
 
+const SEED_REVIEWS: ServerProductReview[] = [
+  {
+    id: 'rev-1',
+    productId: 'prod-cafe',
+    orderId: 'FC-DEMO-1042',
+    authorName: 'Sofía Mendoza',
+    authorHandle: '@sofia_m',
+    rating: 5,
+    comment: 'Aroma increíble desde que abres la bolsa. Llegó en menos de 24 horas en La Paz con evidencia fotográfica.',
+    createdAt: 'Hace 2 días',
+    verifiedPurchase: true,
+  },
+  {
+    id: 'rev-2',
+    productId: 'prod-poncho',
+    authorName: 'Diego Arandia',
+    authorHandle: '@diego_lp',
+    rating: 5,
+    comment: 'La fibra baby alpaca es muy suave y el tejido terracota luce mejor en persona que en el video.',
+    createdAt: 'Hace 5 días',
+    verifiedPurchase: true,
+  },
+  {
+    id: 'rev-3',
+    productId: 'prod-anillo',
+    authorName: 'Valeria Suárez',
+    authorHandle: '@valesuarez',
+    rating: 5,
+    comment: 'Lo compré durante el Live Shopping y llegó con certificado de plata 925.',
+    createdAt: 'Hace 1 semana',
+    verifiedPurchase: true,
+  },
+  {
+    id: 'rev-4',
+    productId: 'prod-bolso',
+    authorName: 'Carlos Méndez',
+    authorHandle: '@cmendez_scz',
+    rating: 4.8,
+    comment: 'Cuero grueso y herrajes sólidos. Excelente atención por el chat directo.',
+    createdAt: 'Hace 1 semana',
+    verifiedPurchase: true,
+  },
+];
+
+const DEFAULT_NOTIFICATIONS: ServerNotification[] = [
+  {
+    id: 'notif-1',
+    type: 'live',
+    title: 'Showroom en Vivo activo',
+    body: "Maria's Joyas Bolivianita está mostrando piezas únicas en Live Shopping.",
+    timestamp: 'Ahora',
+    read: false,
+    targetTab: 'feed',
+  },
+  {
+    id: 'notif-2',
+    type: 'order',
+    title: 'Pedido #FC-DEMO-1042 completado',
+    body: 'La entrega fue confirmada y el pago protegido fue liquidado al comercio.',
+    timestamp: 'Hace 12 min',
+    read: false,
+    targetTab: 'orders',
+  },
+  {
+    id: 'notif-3',
+    type: 'message',
+    title: 'Mensaje nuevo de Textil Andina La Paz',
+    body: 'Tienes una respuesta pendiente en tu conversación directa.',
+    timestamp: 'Hace 1 h',
+    read: true,
+    targetTab: 'chats',
+  },
+];
+
+const SEED_REPORTS: ServerModerationReport[] = [
+  {
+    id: 'rep-101',
+    targetType: 'product',
+    targetId: 'prod-bufanda',
+    targetTitle: 'Bufanda Jacquard Alpaca Andina',
+    reason: 'Solicitar confirmación de ficha técnica de composición 100% alpaca.',
+    reporterHandle: '@auditor_bo',
+    status: 'open',
+    createdAt: 'Hoy · 10:15',
+  },
+];
+
+const DEFAULT_PLATFORM_SETTINGS: ServerPlatformSettings = {
+  escrowFeePercent: 2.5,
+  confirmationWindowHours: 72,
+  requireDeliveryEvidence: true,
+};
+
 function saveDatabase(db: RuntimeDatabase): void {
   try {
     const sellerSecrets: Record<string, number[]> = {};
@@ -641,6 +812,12 @@ function saveDatabase(db: RuntimeDatabase): void {
       reels: db.reels,
       followsByUser: db.followsByUser,
       likesByUser: db.likesByUser,
+      savedProductsByUser: db.savedProductsByUser,
+      reviews: db.reviews,
+      notificationsByUser: db.notificationsByUser,
+      reports: db.reports,
+      auditLogs: db.auditLogs,
+      platformSettings: db.platformSettings,
       liveSession: db.liveSession,
       liveMessages: db.liveMessages,
       chatsByUser: db.chatsByUser,
@@ -680,6 +857,12 @@ async function loadOrCreateDatabase(): Promise<RuntimeDatabase> {
         reels: raw.reels || SEED_REELS,
         followsByUser: raw.followsByUser || {},
         likesByUser: raw.likesByUser || {},
+        savedProductsByUser: raw.savedProductsByUser || {},
+        reviews: raw.reviews || SEED_REVIEWS,
+        notificationsByUser: raw.notificationsByUser || {},
+        reports: raw.reports || SEED_REPORTS,
+        auditLogs: raw.auditLogs || [],
+        platformSettings: raw.platformSettings || DEFAULT_PLATFORM_SETTINGS,
         liveSession: raw.liveSession || {
           sellerId: 'seller-joyas',
           productId: 'prod-anillo',
@@ -791,6 +974,25 @@ async function loadOrCreateDatabase(): Promise<RuntimeDatabase> {
       'user-demo-sofia': {},
     },
     likesByUser: {},
+    savedProductsByUser: {
+      'user-demo-sofia': { 'prod-poncho': true, 'prod-anillo': true },
+    },
+    reviews: SEED_REVIEWS,
+    notificationsByUser: {
+      'user-demo-sofia': structuredClone(DEFAULT_NOTIFICATIONS),
+    },
+    reports: SEED_REPORTS,
+    auditLogs: [
+      {
+        id: 'audit-1',
+        actor: 'Sistema Comercio Conect',
+        role: 'admin',
+        action: 'Inicialización de plataforma y bóveda Devnet',
+        target: 'PlatformSettings',
+        timestamp: earlier,
+      },
+    ],
+    platformSettings: DEFAULT_PLATFORM_SETTINGS,
     liveSession: {
       sellerId: 'seller-joyas',
       productId: 'prod-anillo',
@@ -827,6 +1029,49 @@ function getUserChats(userId: string): ServerDirectChatThread[] {
   return db.chatsByUser[userId];
 }
 
+function getUserNotifications(userId: string): ServerNotification[] {
+  if (!db.notificationsByUser[userId]) {
+    db.notificationsByUser[userId] = structuredClone(DEFAULT_NOTIFICATIONS);
+    saveDatabase(db);
+  }
+  return db.notificationsByUser[userId];
+}
+
+function pushNotificationForAll(
+  notif: Omit<ServerNotification, 'id' | 'timestamp' | 'read'>,
+): void {
+  const entry: ServerNotification = {
+    ...notif,
+    id: `notif-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    timestamp: new Date().toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' }),
+    read: false,
+  };
+  for (const uid of Object.keys(db.notificationsByUser)) {
+    db.notificationsByUser[uid].unshift({ ...entry });
+    db.notificationsByUser[uid] = db.notificationsByUser[uid].slice(0, 30);
+  }
+  if (!db.notificationsByUser['user-demo-sofia']) {
+    db.notificationsByUser['user-demo-sofia'] = [{ ...entry }, ...structuredClone(DEFAULT_NOTIFICATIONS)];
+  }
+}
+
+function addAuditLog(
+  actor: string,
+  role: 'buyer' | 'seller' | 'admin',
+  action: string,
+  target: string,
+): void {
+  db.auditLogs.unshift({
+    id: `audit-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+    actor,
+    role,
+    action,
+    target,
+    timestamp: new Date().toISOString(),
+  });
+  db.auditLogs = db.auditLogs.slice(0, 80);
+}
+
 async function startServer() {
   db = await loadOrCreateDatabase();
   const app = express();
@@ -852,6 +1097,12 @@ async function startServer() {
       reels: db.reels,
       followedSellers: db.followsByUser[userId] || {},
       likedReels: db.likesByUser[userId] || {},
+      savedProducts: db.savedProductsByUser[userId] || {},
+      reviews: db.reviews,
+      notifications: getUserNotifications(userId),
+      reports: db.reports,
+      auditLogs: db.auditLogs,
+      platformSettings: db.platformSettings,
       liveSession: db.liveSession,
       liveMessages: db.liveMessages,
       chatThreads: getUserChats(userId),
@@ -874,6 +1125,8 @@ async function startServer() {
     const cleanName = (body.name || 'Usuario Demo').trim();
     const rawHandle = (body.handle || cleanName.toLowerCase().replace(/\s+/g, '')).trim();
     const cleanHandle = rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`;
+    const validRole =
+      body.role === 'seller' || body.role === 'admin' ? body.role : 'buyer';
 
     let user = db.users.find(
       (u) => u.handle.toLowerCase() === cleanHandle.toLowerCase() || u.id === body.id,
@@ -890,7 +1143,7 @@ async function startServer() {
         name: cleanName,
         handle: cleanHandle,
         city: body.city || 'La Paz',
-        role: body.role === 'seller' ? 'seller' : 'buyer',
+        role: validRole,
         interests:
           Array.isArray(body.interests) && body.interests.length > 0
             ? body.interests
@@ -901,7 +1154,7 @@ async function startServer() {
     } else {
       user.name = cleanName;
       user.city = body.city || user.city;
-      user.role = body.role === 'seller' ? 'seller' : 'buyer';
+      user.role = validRole;
       if (Array.isArray(body.interests) && body.interests.length > 0) {
         user.interests = body.interests;
       }
@@ -912,6 +1165,8 @@ async function startServer() {
       user,
       followedSellers: db.followsByUser[user.id] || {},
       likedReels: db.likesByUser[user.id] || {},
+      savedProducts: db.savedProductsByUser[user.id] || {},
+      notifications: getUserNotifications(user.id),
       chatThreads: getUserChats(user.id),
     });
   });
@@ -1037,6 +1292,118 @@ async function startServer() {
     res.status(201).json({ product, reel });
   });
 
+  app.post('/api/products/:id/save', (req: Request, res: Response) => {
+    const product = db.products.find((p) => p.id === req.params.id);
+    if (!product) {
+      res.status(404).json({ error: 'Producto no encontrado' });
+      return;
+    }
+    const { userId = 'user-demo-sofia' } = req.body as { userId?: string };
+    if (!db.savedProductsByUser[userId]) db.savedProductsByUser[userId] = {};
+    const next = !db.savedProductsByUser[userId][product.id];
+    db.savedProductsByUser[userId][product.id] = next;
+    saveDatabase(db);
+    res.json({
+      productId: product.id,
+      saved: next,
+      savedProducts: db.savedProductsByUser[userId],
+    });
+  });
+
+  app.patch('/api/products/:id', (req: Request, res: Response) => {
+    const product = db.products.find((p) => p.id === req.params.id);
+    if (!product) {
+      res.status(404).json({ error: 'Producto no encontrado' });
+      return;
+    }
+    const body = req.body as {
+      title?: string;
+      priceBs?: number;
+      stock?: number;
+      isActive?: boolean;
+      actor?: string;
+    };
+    if (typeof body.title === 'string' && body.title.trim()) {
+      product.title = body.title.trim();
+    }
+    if (typeof body.priceBs === 'number' && Number.isFinite(body.priceBs) && body.priceBs >= 10) {
+      product.priceBs = Math.round(body.priceBs);
+      product.priceSolDemo = bsToSolDemoServer(product.priceBs);
+    }
+    if (typeof body.stock === 'number' && Number.isFinite(body.stock) && body.stock >= 0) {
+      product.stock = Math.round(body.stock);
+    }
+    if (typeof body.isActive === 'boolean') {
+      product.isActive = body.isActive;
+    }
+    addAuditLog(body.actor || 'Vendedor', 'seller', 'Actualización de catálogo/stock', product.title);
+    saveDatabase(db);
+    res.json({ product, auditLogs: db.auditLogs });
+  });
+
+  app.post('/api/products/:id/reviews', (req: Request, res: Response) => {
+    const product = db.products.find((p) => p.id === req.params.id);
+    if (!product) {
+      res.status(404).json({ error: 'Producto no encontrado' });
+      return;
+    }
+    const { orderId, authorName, authorHandle, rating, comment } = req.body as {
+      orderId?: string;
+      authorName?: string;
+      authorHandle?: string;
+      rating?: number;
+      comment?: string;
+    };
+    if (!comment?.trim()) {
+      res.status(400).json({ error: 'Escribe tu opinión antes de enviar.' });
+      return;
+    }
+    const clampedRating = Math.min(5, Math.max(1, Number(rating) || 5));
+    const review: ServerProductReview = {
+      id: `rev-${Date.now()}`,
+      productId: product.id,
+      orderId,
+      authorName: authorName || 'Comprador Verificado',
+      authorHandle: authorHandle || '@comprador',
+      rating: clampedRating,
+      comment: comment.trim(),
+      createdAt: 'Ahora',
+      verifiedPurchase: Boolean(orderId),
+    };
+    db.reviews.unshift(review);
+
+    if (orderId) {
+      const ord = db.orders.find((o) => o.id === orderId);
+      if (ord) {
+        ord.reviewSubmitted = true;
+      }
+    }
+
+    const sellerReviews = db.reviews.filter((r) => {
+      const p = db.products.find((prod) => prod.id === r.productId);
+      return p?.sellerId === product.sellerId;
+    });
+    const seller = db.sellers.find((s) => s.id === product.sellerId);
+    if (seller && sellerReviews.length > 0) {
+      const avg =
+        sellerReviews.reduce((acc, r) => acc + r.rating, 0) / sellerReviews.length;
+      seller.rating = Number(((seller.rating + avg) / 2).toFixed(2));
+    }
+
+    saveDatabase(db);
+    res.status(201).json({ review, reviews: db.reviews, sellers: db.sellers });
+  });
+
+  app.post('/api/notifications/read-all', (req: Request, res: Response) => {
+    const { userId = 'user-demo-sofia' } = req.body as { userId?: string };
+    const list = getUserNotifications(userId);
+    for (const item of list) {
+      item.read = true;
+    }
+    saveDatabase(db);
+    res.json({ notifications: list });
+  });
+
   app.post('/api/live/session', (req: Request, res: Response) => {
     const { sellerId, productId, title } = req.body as Partial<ServerLiveSession>;
     const seller = db.sellers.find((s) => s.id === sellerId) || db.sellers[0];
@@ -1051,6 +1418,12 @@ async function startServer() {
       title: title?.trim() || `Showroom en Vivo · ${seller.name}`,
       isActive: true,
     };
+    pushNotificationForAll({
+      type: 'live',
+      title: `${seller.name} inició transmisión En Vivo`,
+      body: db.liveSession.title,
+      targetTab: 'feed',
+    });
     saveDatabase(db);
     res.json({ liveSession: db.liveSession });
   });
@@ -1082,9 +1455,10 @@ async function startServer() {
   });
 
   app.post('/api/chats/start', (req: Request, res: Response) => {
-    const { userId = 'user-demo-sofia', sellerId } = req.body as {
+    const { userId = 'user-demo-sofia', sellerId, contextLabel } = req.body as {
       userId?: string;
       sellerId: string;
+      contextLabel?: string;
     };
     const threads = getUserChats(userId);
     let thread = threads.find((t) => t.sellerId === sellerId);
@@ -1095,11 +1469,14 @@ async function startServer() {
         sellerId,
         lastMessageAt: 'Ahora',
         unreadCount: 0,
+        contextLabel,
         messages: [
           {
             id: `welcome-${Date.now()}`,
             sender: 'seller',
-            text: `¡Hola! Bienvenido a ${seller?.name || 'nuestra tienda'}. ¿En qué producto te ayudamos hoy?`,
+            text: contextLabel
+              ? `¡Hola! Soy de ${seller?.name || 'la tienda'}. Vi tu consulta sobre "${contextLabel}". ¿En qué te ayudamos?`
+              : `¡Hola! Bienvenido a ${seller?.name || 'nuestra tienda'}. ¿En qué producto te ayudamos hoy?`,
             timestamp: new Date().toLocaleTimeString('es-BO', {
               hour: '2-digit',
               minute: '2-digit',
@@ -1108,6 +1485,9 @@ async function startServer() {
         ],
       };
       threads.unshift(thread);
+      saveDatabase(db);
+    } else if (contextLabel) {
+      thread.contextLabel = contextLabel;
       saveDatabase(db);
     }
     res.json({ thread, chatThreads: threads });
@@ -1374,6 +1754,15 @@ async function startServer() {
       shippingAddress: string;
     };
 
+    const catalogProduct = db.products.find((p) => p.id === body.productId);
+    const qty = Math.max(1, Number(body.quantity) || 1);
+    if (catalogProduct && catalogProduct.stock < qty) {
+      res.status(400).json({
+        error: `Stock insuficiente para "${catalogProduct.title}". Disponible: ${catalogProduct.stock}.`,
+      });
+      return;
+    }
+
     const sellerKp = db.sellerKeypairs[body.sellerId] || (await Keypair.generate());
     if (!db.sellerKeypairs[body.sellerId]) {
       db.sellerKeypairs[body.sellerId] = sellerKp;
@@ -1381,6 +1770,11 @@ async function startServer() {
 
     const now = new Date().toISOString();
     const orderId = `FC-${Math.floor(1000 + Math.random() * 9000)}`;
+    const otp = String(Math.floor(1000 + Math.random() * 9000));
+
+    if (catalogProduct) {
+      catalogProduct.stock = Math.max(0, catalogProduct.stock - qty);
+    }
 
     const order: ServerOrder = {
       id: orderId,
@@ -1388,15 +1782,17 @@ async function startServer() {
       productTitle: body.productTitle,
       productImageUrl: body.productImageUrl,
       variant: body.variant,
-      quantity: Math.max(1, Number(body.quantity) || 1),
+      quantity: qty,
       sellerId: body.sellerId,
       sellerName: body.sellerName,
       sellerPubkey: sellerKp.publicKey.toBase58(),
       buyerName: body.buyerName || 'Comprador Demo',
       buyerPubkey: body.buyerPubkey,
       escrowVaultPubkey: db.escrowVault.publicKey.toBase58(),
-      totalBs: Number(body.totalBs),
-      amountSol: Number(body.amountSol),
+      totalBs: catalogProduct ? catalogProduct.priceBs * qty : Number(body.totalBs),
+      amountSol: catalogProduct
+        ? bsToSolDemoServer(catalogProduct.priceBs * qty)
+        : Number(body.amountSol),
       status: 'CREATED_AWAITING_DEPOSIT',
       createdAt: now,
       depositSignature: null,
@@ -1405,17 +1801,26 @@ async function startServer() {
       onChainVerified: false,
       isSimulatedTx: false,
       shippingAddress: body.shippingAddress || 'Dirección de demostración, Bolivia',
+      deliveryOtp: otp,
+      dispute: null,
+      reviewSubmitted: false,
       deliveryEvidence: null,
       timeline: [
         {
           step: 'CREATED',
-          label: 'Orden creada — esperando depósito en Escrow',
+          label: 'Orden creada — esperando depósito en Pago Protegido (Escrow)',
           timestamp: now,
         },
       ],
     };
 
     db.orders.unshift(order);
+    pushNotificationForAll({
+      type: 'order',
+      title: `Pedido ${orderId} creado`,
+      body: `${order.productTitle} · Esperando confirmación de pago protegido.`,
+      targetTab: 'orders',
+    });
     saveDatabase(db);
     res.status(201).json({ order });
   });
@@ -1998,6 +2403,206 @@ async function startServer() {
     });
     saveDatabase(db);
     res.json({ order });
+  });
+
+  app.post('/api/orders/:id/dispute', (req: Request, res: Response) => {
+    const order = db.orders.find((o) => o.id === req.params.id);
+    if (!order) {
+      res.status(404).json({ error: 'Orden no encontrada' });
+      return;
+    }
+    if (
+      order.status !== 'ESCROW_FUNDED' &&
+      order.status !== 'SELLER_ACCEPTED' &&
+      order.status !== 'DELIVERED_PENDING_CONFIRMATION'
+    ) {
+      res.status(400).json({
+        error: 'Solo puedes abrir un reclamo mientras el pago esté retenido en Escrow.',
+      });
+      return;
+    }
+    const { reason, openedBy } = req.body as { reason?: string; openedBy?: string };
+    const cleanReason = (reason || '').trim();
+    if (!cleanReason) {
+      res.status(400).json({ error: 'Describe el motivo del reclamo.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    order.status = 'DISPUTED';
+    order.dispute = {
+      reason: cleanReason,
+      openedBy: openedBy || order.buyerName,
+      openedAt: now,
+      status: 'OPEN',
+    };
+    order.timeline.push({
+      step: 'DISPUTED',
+      label: `Reclamo abierto: "${cleanReason}" — liberación pausada para revisión`,
+      timestamp: now,
+    });
+    pushNotificationForAll({
+      type: 'dispute',
+      title: `Disputa en pedido ${order.id}`,
+      body: 'Desembolso pausado hasta resolución administrativa.',
+      targetTab: 'orders',
+    });
+    addAuditLog(order.dispute.openedBy, 'buyer', 'Apertura de reclamo en Escrow', order.id);
+    saveDatabase(db);
+    res.json({ order, auditLogs: db.auditLogs });
+  });
+
+  app.post('/api/admin/orders/:id/resolve', async (req: Request, res: Response) => {
+    const order = db.orders.find((o) => o.id === req.params.id);
+    if (!order) {
+      res.status(404).json({ error: 'Orden no encontrada' });
+      return;
+    }
+    if (order.status !== 'DISPUTED') {
+      res.status(400).json({ error: 'La orden no está en estado de disputa.' });
+      return;
+    }
+    const { decision, resolutionNote, actor } = req.body as {
+      decision: 'release' | 'refund';
+      resolutionNote?: string;
+      actor?: string;
+    };
+    const now = new Date().toISOString();
+    const note = resolutionNote?.trim() || (decision === 'release' ? 'Evidencia válida verificada por Admin.' : 'Reembolso aprobado tras revisión de disputa.');
+
+    if (decision === 'release') {
+      order.status = 'FUNDS_RELEASED';
+      if (order.dispute) {
+        order.dispute.status = 'RESOLVED_RELEASE';
+        order.dispute.resolutionNote = note;
+        order.dispute.resolvedAt = now;
+      }
+      order.timeline.push({
+        step: 'FUNDS_RELEASED',
+        label: `Disputa resuelta a favor del vendedor — ${note}`,
+        timestamp: now,
+      });
+      const sellerObj = db.sellers.find((s) => s.id === order.sellerId);
+      if (sellerObj) sellerObj.completedSalesDemo += 1;
+    } else {
+      order.status = 'REFUNDED';
+      if (order.dispute) {
+        order.dispute.status = 'RESOLVED_REFUND';
+        order.dispute.resolutionNote = note;
+        order.dispute.resolvedAt = now;
+      }
+      order.timeline.push({
+        step: 'REFUNDED',
+        label: `Disputa resuelta con reembolso al comprador — ${note}`,
+        timestamp: now,
+      });
+    }
+
+    addAuditLog(
+      actor || 'Administrador',
+      'admin',
+      decision === 'release' ? 'Resolución disputa: Liberar a vendedor' : 'Resolución disputa: Reembolso a comprador',
+      order.id,
+    );
+    saveDatabase(db);
+    res.json({ order, auditLogs: db.auditLogs });
+  });
+
+  app.post('/api/reports', (req: Request, res: Response) => {
+    const { targetType, targetId, targetTitle, reason, reporterHandle } = req.body as {
+      targetType: 'product' | 'reel' | 'seller';
+      targetId: string;
+      targetTitle: string;
+      reason: string;
+      reporterHandle?: string;
+    };
+    if (!reason?.trim()) {
+      res.status(400).json({ error: 'Indica el motivo del reporte.' });
+      return;
+    }
+    const report: ServerModerationReport = {
+      id: `rep-${Date.now()}`,
+      targetType,
+      targetId,
+      targetTitle,
+      reason: reason.trim(),
+      reporterHandle: reporterHandle || '@usuario',
+      status: 'open',
+      createdAt: new Date().toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' }),
+    };
+    db.reports.unshift(report);
+    addAuditLog(report.reporterHandle, 'buyer', `Reporte (${targetType})`, targetTitle);
+    saveDatabase(db);
+    res.status(201).json({ report, reports: db.reports });
+  });
+
+  app.post('/api/admin/reports/:id', (req: Request, res: Response) => {
+    const report = db.reports.find((r) => r.id === req.params.id);
+    if (!report) {
+      res.status(404).json({ error: 'Reporte no encontrado' });
+      return;
+    }
+    const { status, hideContent, actor } = req.body as {
+      status: 'resolved' | 'dismissed';
+      hideContent?: boolean;
+      actor?: string;
+    };
+    report.status = status;
+    if (hideContent && report.targetType === 'product') {
+      const prod = db.products.find((p) => p.id === report.targetId);
+      if (prod) prod.isActive = false;
+    }
+    if (hideContent && report.targetType === 'reel') {
+      const reel = db.reels.find((r) => r.id === report.targetId);
+      if (reel) reel.isHidden = true;
+    }
+    addAuditLog(
+      actor || 'Administrador',
+      'admin',
+      `Moderación reporte (${status}${hideContent ? ' + retiro de contenido' : ''})`,
+      report.targetTitle,
+    );
+    saveDatabase(db);
+    res.json({ report, reports: db.reports, products: db.products, reels: db.reels, auditLogs: db.auditLogs });
+  });
+
+  app.post('/api/admin/sellers/:id/toggle-suspend', (req: Request, res: Response) => {
+    const seller = db.sellers.find((s) => s.id === req.params.id);
+    if (!seller) {
+      res.status(404).json({ error: 'Tienda no encontrada' });
+      return;
+    }
+    const { actor } = req.body as { actor?: string };
+    seller.suspended = !seller.suspended;
+    addAuditLog(
+      actor || 'Administrador',
+      'admin',
+      seller.suspended ? 'Suspensión temporal de tienda' : 'Rehabilitación de tienda',
+      seller.name,
+    );
+    saveDatabase(db);
+    res.json({ seller, sellers: db.sellers, auditLogs: db.auditLogs });
+  });
+
+  app.post('/api/admin/settings', (req: Request, res: Response) => {
+    const body = req.body as Partial<ServerPlatformSettings> & { actor?: string };
+    if (typeof body.escrowFeePercent === 'number') {
+      db.platformSettings.escrowFeePercent = Math.max(0, Math.min(15, body.escrowFeePercent));
+    }
+    if (typeof body.confirmationWindowHours === 'number') {
+      db.platformSettings.confirmationWindowHours = Math.max(12, Math.min(240, body.confirmationWindowHours));
+    }
+    if (typeof body.requireDeliveryEvidence === 'boolean') {
+      db.platformSettings.requireDeliveryEvidence = body.requireDeliveryEvidence;
+    }
+    addAuditLog(
+      body.actor || 'Administrador',
+      'admin',
+      'Actualización de configuración de plataforma',
+      `Comisión ${db.platformSettings.escrowFeePercent}% · Plazo ${db.platformSettings.confirmationWindowHours}h`,
+    );
+    saveDatabase(db);
+    res.json({ platformSettings: db.platformSettings, auditLogs: db.auditLogs });
   });
 
   const isProd = process.env.NODE_ENV === 'production';
